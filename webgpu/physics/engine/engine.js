@@ -15,12 +15,22 @@ export default class Engine {
     const particlesPerCell = 30;
 
     const renderScale = this.size / 2; // to scale position back into clip space (-1,1)
-    // TODO: check if all pixels are rendered
-    const min = this.size / -2; // inclusive
-    const max = this.size / 2; // exclusive
+    // The world is [0, size). Keeping positions non-negative makes the int cast in the
+    // grid lookups equal to floor(), which keeps those lookups cheap and unbiased.
+    const min = 0; // inclusive
+    const max = this.size; // exclusive
     this.stepsPerSecond = 256 // run the verlet integrator at 256 frames per second
     this._speed = 100; // speed in percentage on which the simulation runs
     this.step = 0;
+    // Collision is a Jacobi-style solver: one iteration only pushes information one particle further.
+    // In a deep pile that isn't enough to hold up the weight above, so particles get crushed together
+    // and the overlap turns into velocity (explosions). Several iterations per step keep piles stiff.
+    this.solverIterations = 4;
+
+    // Physics steps submitted to the GPU that haven't finished yet.
+    // setInterval keeps submitting even when the GPU can't keep up, so a growing number means a backlog.
+    this.stepsInFlight = 0;
+    this.maxStepsInFlight = 0; // peak since the last resetMaxStepsInFlight()
 
     const workgroupCount = this.particleCount / 64 + 1
 
@@ -44,7 +54,7 @@ export default class Engine {
   }
 
   running(){
-    return (this.physicsInterval == true)
+    return this.physicsInterval !== undefined
   }
 
   debug(on) {
@@ -101,13 +111,20 @@ export default class Engine {
     // Gravity pass 
     this.gravityPass.pass(commandEncoder);
 
-    // Grid sort pass
-    this.gridSortPass.pass(commandEncoder);
+    for (let i = 0; i < this.solverIterations; i++) {
+      // Grid sort pass (re-sort, the previous iteration moved particles)
+      this.gridSortPass.pass(commandEncoder);
 
-    // Collision pass
-    this.collisionPass.pass(commandEncoder);
+      // Collision pass
+      this.collisionPass.pass(commandEncoder);
+    }
 
     this.device.queue.submit([commandEncoder.finish()]);
+
+    this.stepsInFlight++;
+    this.maxStepsInFlight = Math.max(this.maxStepsInFlight, this.stepsInFlight);
+    // Resolves once all work submitted so far is done, so these resolve in submit order.
+    this.device.queue.onSubmittedWorkDone().then(() => this.stepsInFlight--);
 
     if (this._debug) {
       console.log(`\nStep: ${this.step}`)
@@ -118,6 +135,15 @@ export default class Engine {
       await this.gridSortPass.debugLog();
       await this.collisionPass.debugLog();
     }
+  }
+
+  // The number of steps per second the simulation should run at; below this it runs in slow motion.
+  targetStepsPerSecond() {
+    return this.stepsPerSecond * (this._speed / 100);
+  }
+
+  resetMaxStepsInFlight() {
+    this.maxStepsInFlight = this.stepsInFlight;
   }
 
   render(context) {

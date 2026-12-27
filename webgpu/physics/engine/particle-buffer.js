@@ -51,18 +51,18 @@ export default class ParticleBuffer {
     });
 
     // Initialize particle positions
-    let particleData = this._randomParticles(particleCount, range, max);
+    let particleData = this._randomParticles(particleCount, range, min);
     // let particleData = this._particleCollision(max);
-    // let particleData = this._singleParticle();
+    // let particleData = this._singleParticle(max);
     device.queue.writeBuffer(particleBuffer, 0, particleData);
 
     return particleBuffer;
   }
 
-  _singleParticle(){
+  _singleParticle(max){
     let particleData = new Float32Array(1 * 4);
-    let x = 0
-    let y = 0
+    let x = max / 2
+    let y = max / 2
 
     // position
     particleData[0 * 4] = x;
@@ -75,7 +75,7 @@ export default class ParticleBuffer {
 
   _particleCollision(max) {
     let particleData = new Float32Array(2 * 4);
-    let x = 0
+    let x = max / 2
     let y = max-1;
 
     // position
@@ -135,11 +135,11 @@ export default class ParticleBuffer {
     return particleData;
   }
 
-  _randomParticles(particleCount, range, max) {
+  _randomParticles(particleCount, range, min) {
     let particleData = new Float32Array(particleCount * 4);
     for (let i = 0; i < particleCount; i++) {
-      var x = Math.random() * range - max; // x in [min, max)
-      var y = Math.random() * range - max; // y in [min, max)
+      var x = min + Math.random() * range; // x in [min, max)
+      var y = min + Math.random() * range; // y in [min, max)
 
       // Store as flat data in an array
       // position

@@ -7,7 +7,10 @@ export default class FPSTracker {
   }
 
   update(timestamp) {
-    if (!this.lastFrameTime) this.lastFrameTime = timestamp;
+    if (!this.lastFrameTime) {
+      this.lastFrameTime = timestamp;
+      this.lastFpsUpdate = timestamp; // start the first one-second window now, not at page load
+    }
 
     // Time difference between frames
     const deltaTime = timestamp - this.lastFrameTime;

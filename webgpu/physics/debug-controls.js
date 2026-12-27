@@ -1,8 +1,15 @@
 export default class Controls {
 
-  constructor(engine) {
+  constructor(engine, fps) {
     this.engine = engine;
+    this.fps = fps;
     this.running = engine.running();
+
+    // For measuring the achieved physics steps per second over one-second windows.
+    this.statsWindowStart = performance.now();
+    this.statsWindowStartStep = engine.step;
+    this.stepsPerSecond = 0;
+    this.peakStepsInFlight = 0;
   }
 
   update() {
@@ -10,6 +17,39 @@ export default class Controls {
     this.debugButton.textContent = `debug: ${this.engine._debug}`;
     this.ips.textContent = `speed: ${this.engine._speed}`;
     this.stepCountDiv.textContent = `step: ${this.engine.step}`;
+
+    const now = performance.now();
+    const elapsed = now - this.statsWindowStart;
+    if (elapsed >= 1000) {
+      this.stepsPerSecond = Math.round((this.engine.step - this.statsWindowStartStep) * 1000 / elapsed);
+      this.peakStepsInFlight = this.engine.maxStepsInFlight;
+      this.engine.resetMaxStepsInFlight();
+      this.statsWindowStart = now;
+      this.statsWindowStartStep = this.engine.step;
+    }
+
+    const target = Math.round(this.engine.targetStepsPerSecond());
+    const running = this.engine.running();
+    // Below ~95% of the target the simulation is visibly running in slow motion.
+    const lagging = running && this.stepsPerSecond < target * 0.95;
+
+    this.fpsDiv.textContent = `render: ${this.fps.getFPS()} fps`;
+    this.physicsDiv.textContent = running
+      ? `physics: ${this.stepsPerSecond} / ${target} steps/s`
+      : `physics: stopped`;
+    this.physicsDiv.style.backgroundColor = lagging ? "#f88" : "white";
+    this.gpuQueueDiv.textContent = `gpu backlog: ${this.peakStepsInFlight} steps`;
+    // A peak of a few steps is normal; more means the GPU isn't keeping up with the submits.
+    this.gpuQueueDiv.style.backgroundColor = this.peakStepsInFlight > 4 ? "#f88" : "white";
+  }
+
+  _statDiv() {
+    const div = document.createElement('div');
+    div.style.backgroundColor = "white";
+    div.style.borderRadius = "2px";
+    div.style.textAlign = "center";
+    div.style.padding = "0 4px";
+    return div;
   }
 
   addControlsToPage() {
@@ -86,6 +126,13 @@ export default class Controls {
     stepToContainer.appendChild(setStepButton); // Add button to container
     stepToContainer.appendChild(stepInput); // Add input box to container
 
+    this.fpsDiv = this._statDiv();
+    this.physicsDiv = this._statDiv();
+    this.gpuQueueDiv = this._statDiv();
+
+    container.appendChild(this.fpsDiv);
+    container.appendChild(this.physicsDiv);
+    container.appendChild(this.gpuQueueDiv);
     container.appendChild(this.stepCountDiv);
     container.appendChild(this.ips);
     container.appendChild(slider);

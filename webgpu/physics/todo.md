@@ -3,6 +3,11 @@
 ## bugs
 size < 20 makes the particles fall up?
 
+simulation explodes when pressure gets high (deep piles) - DONE
+  - summed (Jacobi) collision push of 80% overshoots with ~6 contacts per particle; lowered to 50%
+  - one solver iteration per step can't hold up a deep pile; now 8 grid-sort + collision iterations per step
+  - clamp to the box after collision too, so grid lookups stay in bounds
+
 ## Goal
 verlet integration between particles and the bounding box
 

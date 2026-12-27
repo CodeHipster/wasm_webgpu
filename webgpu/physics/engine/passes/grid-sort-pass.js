@@ -22,15 +22,10 @@ const shader = /*wgsl*/`
   @group(0) @binding(3) var<storage, read_write> grid_count: array<atomic<u32>>; // Particle count per cell
 
   // Hash function: Maps a position to a grid index
+  // Positions live in [0, SIZE), so truncating to u32 equals floor(): no offset or floor() needed.
   fn gridIndex(pos: vec2f) -> u32 {
-    // To move from signed ints to unsigned ints, add half the width
-    // TODO: optimize, avoid division
-    // TODO: avoid casting
-    let align = globals.size / 2;
-    let y = i32(pos.y) + align;
-    let x = i32(pos.x) + align;
-
-    return u32(y * globals.size + x);
+    let cell = vec2u(pos);
+    return cell.y * u32(globals.size) + cell.x;
   }
 
   @compute @workgroup_size(64)
@@ -97,8 +92,8 @@ export default class GridSortPass {
   }
 
   pass(commandEncoder) {
-    // wipe buffers to remove data from previous pass
-    commandEncoder.clearBuffer(this.gridBuffer);
+    // Only the counts need wiping: slots past a cell's count are never read,
+    // so clearing the (large) grid buffer itself is wasted bandwidth.
     commandEncoder.clearBuffer(this.gridCountBuffer);
 
     const pass = commandEncoder.beginComputePass();

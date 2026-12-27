@@ -38,7 +38,8 @@ const shader = /*wgsl*/`
       let color = colors[index];
 
       // Scale to clip space [-1,1]
-      let f_pos = vec2f(f32(particle.position.x), f32(particle.position.y)) / f32(globals.render_scale); //possibly losing some precision here, but that should not affect where the particle ends up on screen too much.
+      // World [0, SIZE) -> clip space [-1, 1)
+      let f_pos = particle.position / f32(globals.render_scale) - 1.0;
       out.position = vec4<f32>(f_pos, 0.0, 1.0); // Normalize to clip space
       out.color = mix(blue, white, color_scale);
       return out;
