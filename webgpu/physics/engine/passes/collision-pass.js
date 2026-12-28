@@ -1,5 +1,7 @@
+import { GLOBALS_STRUCT, PARTICLE_STRUCT } from "../shader-structs.js";
+
 const shader = /*wgsl*/`
-  const MAX_PARTICLES_PER_CELL: u32 = 30; // 1000 * 1000 * 30 is close to 128mb max storage space. Max size is 1000
+  const MAX_PARTICLES_PER_CELL: u32 = 30; // 1024 * 1024 * 30 * 4 bytes is close to the 128MiB max storage size, so SIZE <= 1024
   const offsets = array<vec2<i32>, 9>(
     vec2(-1, -1), vec2(0, -1), vec2(1, -1),  // Top neighbors
     vec2(-1, 0), vec2(0, 0), vec2(1, 0),     // Left and Right
@@ -13,20 +15,8 @@ const shader = /*wgsl*/`
   @group(0) @binding(3) var<storage, read_write> grid_count: array<atomic<u32>>; // Particle count per cell
   @group(0) @binding(5) var<storage, read_write> collision_count: atomic<u32>; 
 
-  struct GlobalVars {
-    gravity: vec2i, // (x,y) acceleration
-    min: i32,
-    max: i32,
-    rander_scale: i32, // for scaling down to clip_space
-    sps_2: i32, // steps per second squared
-    size: i32, // size of the simulation, x=y (it is a square)
-  };
-
-  struct Particle {
-    position: vec2f,
-    prev_position: vec2f,
-  };
-
+  ${GLOBALS_STRUCT}
+  ${PARTICLE_STRUCT}
   // Get byte index of grid[0 -> SIZE] in the array
   // The array is concatenated rows
   // with each cell taking (x + y) * 30 bytes.
@@ -39,15 +29,19 @@ const shader = /*wgsl*/`
     return u32(grid_pos.x + (grid_pos.y * globals.size));
   }
 
-  // Positions live in [0, SIZE), so truncating to an int equals floor(): no offset or floor() needed.
-  fn positionOnGrid(pos: vec2f) -> vec2i {
-    return vec2i(pos);
+  // Positions are non-negative fixed point, so the shift equals floor(position / scale).
+  fn positionOnGrid(pos: vec2i) -> vec2i {
+    return pos >> vec2u(globals.shift);
   }
 
   // Displacement for p1 caused by overlapping p2 (zero if they don't touch).
   // Each particle of a pair computes its own half, so the pair is pushed apart symmetrically.
+  // Returned in world units (diameters).
   fn displacement(p1: Particle, p2: Particle) -> vec2f {
-    let diff = p1.position - p2.position;
+    // Subtract in fixed point (exact, can't overflow: positions are < 2^30), then convert only the
+    // small difference to f32. Multiplying by a power of two is exact, so precision is the same
+    // everywhere in the box, unlike subtracting two large f32 positions.
+    let diff = vec2f(p1.position - p2.position) * globals.inv_scale;
     let sq_diff = dot(diff, diff);
 
     // Each particle has a diameter of 1, so they collide when their distance < 1.
@@ -99,7 +93,9 @@ const shader = /*wgsl*/`
         atomicAdd(&collision_count, hits);
         // Collision can push a particle out of the box. Clamp like the gravity pass does, so the
         // grid lookups never see a position outside [0, SIZE).
-        particles[particle_index].position = clamp(p.position + total, vec2f(f32(globals.min) + 1), vec2f(f32(globals.max) - 1));
+        // Back to fixed point. round() instead of a truncating cast, so small pushes aren't shrunk towards 0.
+        let push = vec2i(round(total * globals.scale));
+        particles[particle_index].position = clamp(p.position + push, vec2i(globals.min), vec2i(globals.max));
       }
   }
 `

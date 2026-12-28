@@ -1,20 +1,10 @@
+import { GLOBALS_STRUCT, PARTICLE_STRUCT } from "../shader-structs.js";
+
 const shader = /*wgsl*/`
-  const MAX_PARTICLES_PER_CELL: u32 = 30; // 1000 * 1000 * 30 is close to 128mb max storage space. Max size is 1000
+  const MAX_PARTICLES_PER_CELL: u32 = 30; // 1024 * 1024 * 30 * 4 bytes is close to the 128MiB max storage size, so SIZE <= 1024
 
-  struct GlobalVars {
-    gravity: vec2i, // (x,y) acceleration
-    min: i32,
-    max: i32,
-    rander_scale: i32, // for scaling down to clip_space
-    sps_2: i32, // steps per second squared
-    size: i32, // size of the simulation, x=y (it is a square)
-  };
-
-  struct Particle {
-    position: vec2f,
-    prev_position: vec2f,
-  };
-
+  ${GLOBALS_STRUCT}
+  ${PARTICLE_STRUCT}
   // Storage Buffers
   @group(0) @binding(0) var<storage, read_write> particles: array<Particle>; 
   @group(0) @binding(1) var<uniform> globals: GlobalVars;
@@ -22,9 +12,9 @@ const shader = /*wgsl*/`
   @group(0) @binding(3) var<storage, read_write> grid_count: array<atomic<u32>>; // Particle count per cell
 
   // Hash function: Maps a position to a grid index
-  // Positions live in [0, SIZE), so truncating to u32 equals floor(): no offset or floor() needed.
-  fn gridIndex(pos: vec2f) -> u32 {
-    let cell = vec2u(pos);
+  // Positions are non-negative fixed point, so the shift equals floor(position / scale).
+  fn gridIndex(pos: vec2i) -> u32 {
+    let cell = vec2u(pos) >> vec2u(globals.shift);
     return cell.y * u32(globals.size) + cell.x;
   }
 

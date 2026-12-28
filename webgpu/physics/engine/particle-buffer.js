@@ -1,7 +1,15 @@
+// Particles are stored as fixed-point i32: [x, y, prev_x, prev_y], world position * 2^shift.
+// Layout must match PARTICLE_STRUCT in shader-structs.js.
+// The initial layouts below are built in world units (diameters) and converted once in _toFixed().
 export default class ParticleBuffer {
-  constructor(device, particleCount, range, min, max) {
+  // min/max are the allowed particle centre bounds, in world units.
+  constructor(device, particleCount, shift, min, max) {
     this.device = device;
-    this._gpuBuffer = this._buffer(device, particleCount, range, min, max);
+    this.scale = 2 ** shift;
+    this.particleCount = particleCount;
+    this.min = min;
+    this.max = max;
+    this._gpuBuffer = this._buffer(device, particleCount, min, max);
     this._gpuColorBuffer = this._colorBuffer(device, particleCount)
   }
 
@@ -10,7 +18,7 @@ export default class ParticleBuffer {
   }
 
   buildDebugBuffer(pass) {
-    return new ParticleDebugBuffer(this.device, this._gpuBuffer.size, this.physicsScale, pass);
+    return new ParticleDebugBuffer(this.device, this._gpuBuffer.size, this.scale, pass);
   }
 
   _colorBuffer(device, particleCount) {
@@ -41,9 +49,20 @@ export default class ParticleBuffer {
     return particleBuffer;
   }
 
-  _buffer(device, particleCount, range, min, max) {
+  // World units -> fixed point. Doubles in, so offsets like 1/256 survive until the final rounding.
+  _toFixed(world) {
+    return Int32Array.from(world, v => Math.round(v * this.scale));
+  }
+
+  // Scatter the particles over the box again, at rest.
+  randomize() {
+    const particleData = this._randomParticles(this.particleCount, this.min, this.max);
+    this.device.queue.writeBuffer(this._gpuBuffer, 0, this._toFixed(particleData));
+  }
+
+  _buffer(device, particleCount, min, max) {
     // Create particle buffer (shared between compute & render)
-    const bufferSize = particleCount * 4 * 2 * 2; // 4 ints for x,y, current pos and previous pos
+    const bufferSize = particleCount * 4 * 2 * 2; // 4 i32 for x,y, current pos and previous pos
     const particleBuffer = device.createBuffer({
       label: 'particle buffer',
       size: bufferSize,
@@ -51,16 +70,16 @@ export default class ParticleBuffer {
     });
 
     // Initialize particle positions
-    let particleData = this._randomParticles(particleCount, range, min);
+    let particleData = this._randomParticles(particleCount, min, max);
     // let particleData = this._particleCollision(max);
     // let particleData = this._singleParticle(max);
-    device.queue.writeBuffer(particleBuffer, 0, particleData);
+    device.queue.writeBuffer(particleBuffer, 0, this._toFixed(particleData));
 
     return particleBuffer;
   }
 
   _singleParticle(max){
-    let particleData = new Float32Array(1 * 4);
+    let particleData = new Float64Array(1 * 4);
     let x = max / 2
     let y = max / 2
 
@@ -74,7 +93,7 @@ export default class ParticleBuffer {
   }
 
   _particleCollision(max) {
-    let particleData = new Float32Array(2 * 4);
+    let particleData = new Float64Array(2 * 4);
     let x = max / 2
     let y = max-1;
 
@@ -96,7 +115,7 @@ export default class ParticleBuffer {
   }
 
   _stackedParticles(particleCount, min, max) {
-    let particleData = new Float32Array(particleCount * 4);
+    let particleData = new Float64Array(particleCount * 4);
     let x = min + 1;
     let y = max - 1;
     let step = 1 * 3;
@@ -116,7 +135,7 @@ export default class ParticleBuffer {
   }
 
   _alignedParticles(particleCount, min, max) {
-    let particleData = new Float32Array(particleCount * 4);
+    let particleData = new Float64Array(particleCount * 4);
     let x = min + 1;
     let y = max - 1;
     let step = 1 / 2;
@@ -135,8 +154,9 @@ export default class ParticleBuffer {
     return particleData;
   }
 
-  _randomParticles(particleCount, range, min) {
-    let particleData = new Float32Array(particleCount * 4);
+  _randomParticles(particleCount, min, max) {
+    let particleData = new Float64Array(particleCount * 4);
+    const range = max - min;
     for (let i = 0; i < particleCount; i++) {
       var x = min + Math.random() * range; // x in [min, max)
       var y = min + Math.random() * range; // y in [min, max)
@@ -154,7 +174,8 @@ export default class ParticleBuffer {
 }
 
 class ParticleDebugBuffer {
-  constructor(device, size, pass) {
+  constructor(device, size, scale, pass) {
+    this.scale = scale;
     this._gpuBuffer = this._createGpuBuffer(device, size, pass);
   }
 
@@ -174,7 +195,7 @@ class ParticleDebugBuffer {
   async debugLog(pass) {
     console.log(`### logging particles from ${pass} ###`)
     await this._gpuBuffer.mapAsync(GPUMapMode.READ);
-    const debugParticle = new Float32Array(this._gpuBuffer.getMappedRange().slice()); //copy data
+    const debugParticle = new Int32Array(this._gpuBuffer.getMappedRange().slice()); //copy data
     this._gpuBuffer.unmap(); // give control back to gpu
     for (let i = 0; i < debugParticle.length; i = i + 4) {
       const x = debugParticle[i];
@@ -182,8 +203,9 @@ class ParticleDebugBuffer {
       const px = debugParticle[i + 2]; //previous x
       const py = debugParticle[i + 3]; //previous y
       console.log(`particle: ${i / 4} 
-\tgrid      x: ${(x).toString().padStart(10, ' ')}, \ty:${(y).toString().padStart(10, ' ')}
-\tdiff      x: ${((x - px)).toString().padStart(10, ' ')}, \ty:${((y - py)).toString().padStart(10, ' ')}`);
+\tfixed     x: ${(x).toString().padStart(12, ' ')}, \ty:${(y).toString().padStart(12, ' ')}
+\tworld     x: ${(x / this.scale).toString().padStart(12, ' ')}, \ty:${(y / this.scale).toString().padStart(12, ' ')}
+\tdiff      x: ${((x - px)).toString().padStart(12, ' ')}, \ty:${((y - py)).toString().padStart(12, ' ')} (fixed)`);
     }
   }
 }

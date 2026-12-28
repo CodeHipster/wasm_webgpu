@@ -34,14 +34,16 @@ webgpu/
   particles/              First particle experiment (compute + render, fps counter)
   physics/                *** The main project: the Verlet physics engine ***
     index.html            Entry page (loads main.js as an ES module)
-    main.js               Config (SIZE, PARTICLE_COUNT), wiring, render loop
-    canvas.js / device.js Canvas and GPUDevice setup
-    debug-controls.js     On-page controls: start/stop, single step, step-to, speed
+    main.js               Config (SIZE, PARTICLE_COUNT; ?size= / ?particles= URL overrides), wiring, render loop
+    canvas.js / device.js Canvas and GPUDevice setup (device requests the adapter's max buffer limits)
+    debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, reset
     fps.js                FPS tracker
     todo.md               Design notes, done items, and the roadmap. Read this first
     engine/
       engine.js           Orchestrates the passes; physics loop vs. render loop
-      globals-buffer.js   Uniform buffer (gravity, min/max, render scale, sps², size)
+      fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
+      shader-structs.js   WGSL GlobalVars + Particle structs, shared by every shader
+      globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale)
       particle-buffer.js  Particle storage buffer + initial layouts + debug readback
       passes/
         update-gravity-clip-pass.js  Verlet integrate + gravity + clamp to box
@@ -55,28 +57,45 @@ The demos outside `webgpu/physics/` are historical stepping stones. Don't modify
 ## How the physics engine works
 
 - **Two independent loops** (`engine.js`):
-  - The *physics loop* runs on `setInterval` at `stepsPerSecond` (256), scaled by `speed`%.
-    Each step encodes, in order: gravity/integrate/clip → grid sort → collision, then submits.
+  - The *physics loop* ticks on `setInterval` (at most every 4 ms, the browser clamp) and runs
+    as many steps as are due for `stepsPerSecond` (default 256, dt = 1/stepsPerSecond) scaled
+    by `speed`%. It keeps at most 8 steps in flight on the GPU and drops steps beyond that, so a
+    slow GPU shows as slow motion instead of a growing backlog. Each step encodes:
+    gravity/integrate/clip → `solverIterations` × (grid sort → collision), then submits.
+  - Changing steps/s rewrites the gravity step in the uniform buffer (`gravity * dt²`); moving
+    particles change speed with it, because Verlet velocity is per step. `reset()` scatters the
+    particles randomly again and sets the step count to 0.
   - The *render loop* runs on `requestAnimationFrame` and only runs the render pass.
-- **Particle layout**: `[x, y, prev_x, prev_y]` per particle (16 bytes). Velocity is
-  implicit (`position - prev_position`). That's the Verlet approach.
+- **Particle layout**: `[x, y, prev_x, prev_y]` per particle (16 bytes), as **fixed-point `i32`**.
+  Velocity is implicit (`position - prev_position`). That's the Verlet approach.
+- **Number format: store as ints, compute in floats.** A position is `world * 2^shift`, with
+  `shift = 30 - log2(SIZE)` (`fixed-point.js`), so the box spans `[0, 2^30)` for every SIZE and
+  leaves i32 headroom for the Verlet step. `SIZE` **must be a power of two**. Precision is the
+  same everywhere in the box (1024 → 2^20 steps per diameter). Integration, gravity and clamping
+  are pure integer adds (exact, no drift); gravity is precomputed as `gravity * dt²` in fixed point.
+  Collision subtracts in ints (exact), converts only the small difference to `f32` with
+  `* inv_scale` (exact, power of two), does the math in floats, and converts the summed push
+  back with `round(total * scale)`. Don't subtract two positions in f32: that's the precision
+  loss this format exists to avoid.
 - **World space**: a square box from `0` (inclusive) to `SIZE` (exclusive). Particles have a
   diameter of 1 world unit. The grid has one cell per unit (`SIZE × SIZE` cells). Positions are
-  kept **non-negative on purpose**, so a plain `u32()`/`i32()` cast acts as `floor()` for cell
-  lookups. Don't reintroduce negative coordinates. The render pass maps to clip space with
-  `pos / (SIZE/2) - 1`.
+  kept **non-negative on purpose**, so `position >> shift` acts as `floor()` for cell lookups.
+  Don't reintroduce negative coordinates. The render pass maps to clip space with
+  `world / (SIZE/2) - 1`, where `world = f32(position) * inv_scale`.
 - **Spatial grid**: `grid` holds up to `MAX_PARTICLES_PER_CELL = 30` particle indices per cell.
-  `grid_count` holds atomic per-cell counts. Both are cleared every step. Buffer size is
-  `4 * SIZE² * 30` bytes, so `SIZE ≈ 1000` is the upper limit for the 128 MiB storage-buffer cap.
+  `grid_count` holds atomic per-cell counts, cleared every step. Buffer size is
+  `4 * SIZE² * 30` bytes. On the default 128 MiB limit that caps SIZE at 1024; `device.js`
+  requests the adapter's max (4 GiB on Apple silicon), which fits 2048 (tested) and 4096 (untested).
+  `Engine._checkGridFits` throws a clear error when the grid doesn't fit.
 - **Collision**: each thread checks every particle in the 9 surrounding cells, adds up its
   *own* displacement (half the overlap along the unit direction, at 80% for dampening) and
   writes only its own particle once. Each pair is evaluated twice, once from each side. In
   exchange there are no write races or order bias. Never write to another thread's particle:
   last-write-wins on shared particles caused a systematic drift toward the bottom-left.
 - **Shaders** are WGSL template strings tagged `/*wgsl*/` at the top of each pass file. The
-  `GlobalVars` and `Particle` structs are **duplicated in every shader**. If you change a buffer
-  layout, update `globals-buffer.js` / `particle-buffer.js` *and every shader struct*, and
-  keep 16-byte uniform alignment.
+  `GlobalVars` and `Particle` structs live once in `engine/shader-structs.js` and are
+  interpolated into every shader. If you change a buffer layout, update `shader-structs.js` and
+  `globals-buffer.js` / `particle-buffer.js` together, and keep 16-byte uniform alignment.
 - **Debugging**: `engine.debug(true)` makes each pass copy its buffers into `MAP_READ` debug
   buffers and log them after each step. Use the on-page controls to single-step or step to a
   specific frame. Debug mode is turned off automatically by `start()` and while step-to runs.
@@ -94,6 +113,11 @@ The demos outside `webgpu/physics/` are historical stepping stones. Don't modify
   - The `collisions` debug count counts each pair twice (once from each side).
   - `todo.md` bug: grid size < 20 makes particles fall up.
   - `main.js` is set to a small debug config (`SIZE = 32`, `PARTICLE_COUNT = 64`).
+
+- `int-float-hybrid`: built on `float-based`. Stores positions as fixed-point `i32` with a
+  power-of-two scale and does the collision math in `f32` (see "Number format" above). Same
+  throughput as `float-based` (174 vs 177 steps/s at 300k particles, 4 iterations, M3 Max),
+  with uniform precision across the box and any power-of-two SIZE.
 
 Check which branch you're on before reasoning about number formats. Code and comments may
 still mention the integer scheme on `float-based`.

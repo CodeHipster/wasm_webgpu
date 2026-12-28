@@ -4,6 +4,7 @@ import CollisionPass from "./passes/collision-pass.js";
 import UpdateGravityClipPass from "./passes/update-gravity-clip-pass.js";
 import GridSortPass from "./passes/grid-sort-pass.js";
 import RenderPass from "./passes/render-pass.js";
+import { fractionBits } from "./fixed-point.js";
 
 export default class Engine {
 
@@ -14,32 +15,37 @@ export default class Engine {
 
     const particlesPerCell = 30;
 
-    const renderScale = this.size / 2; // to scale position back into clip space (-1,1)
-    // The world is [0, size). Keeping positions non-negative makes the int cast in the
-    // grid lookups equal to floor(), which keeps those lookups cheap and unbiased.
-    const min = 0; // inclusive
-    const max = this.size; // exclusive
-    this.stepsPerSecond = 256 // run the verlet integrator at 256 frames per second
+    // Positions are stored as fixed-point i32 (world * 2^shift) and math is done in f32.
+    // SIZE must be a power of two, so that shift is an integer: see fixed-point.js.
+    this.shift = fractionBits(size);
+    this._checkGridFits(device, size, particlesPerCell);
+
+    // The world is [0, size). Keeping positions non-negative makes (position >> shift)
+    // equal to floor(), which keeps the grid lookups cheap and unbiased.
+    // Particle centres stay 1 diameter away from the walls.
+    const min = 1; // in world units (diameters)
+    const max = this.size - 1;
+    this.stepsPerSecond = 256 // run the verlet integrator at 256 steps per second. dt = 1 / stepsPerSecond
     this._speed = 100; // speed in percentage on which the simulation runs
     this.step = 0;
     // Collision is a Jacobi-style solver: one iteration only pushes information one particle further.
     // In a deep pile that isn't enough to hold up the weight above, so particles get crushed together
     // and the overlap turns into velocity (explosions). Several iterations per step keep piles stiff.
-    this.solverIterations = 4;
+    this.solverIterations = 8;
 
     // Physics steps submitted to the GPU that haven't finished yet.
-    // setInterval keeps submitting even when the GPU can't keep up, so a growing number means a backlog.
+    // _tick stops submitting above maxQueuedSteps, so this stays small; at the cap the GPU is the bottleneck.
     this.stepsInFlight = 0;
     this.maxStepsInFlight = 0; // peak since the last resetMaxStepsInFlight()
 
     const workgroupCount = this.particleCount / 64 + 1
 
     // const gravity = [0, 0];
-    const gravity = [0, -10] // in units per second
-    this.globalsBuffer = new GlobalsBuffer(device, gravity, size, renderScale, min, max, this.stepsPerSecond)
+    const gravity = [0, -10] // in units per second²
+    this.globalsBuffer = new GlobalsBuffer(device, gravity, size, this.shift, min, max, this.stepsPerSecond)
     const globalsGpuBuffer = this.globalsBuffer.buffer;
 
-    this.particleBuffer = new ParticleBuffer(device, particleCount, this.size, min, max);
+    this.particleBuffer = new ParticleBuffer(device, particleCount, this.shift, min, max);
     const particleGpuBuffer = this.particleBuffer.gpuBuffer();
     const colorBuffer = this.particleBuffer._gpuColorBuffer;
 
@@ -53,6 +59,15 @@ export default class Engine {
     this.collisionPass = new CollisionPass(device, globalsGpuBuffer, particleGpuBuffer, gridBuffer, gridCountBuffer, particleCount, workgroupCount);
   }
 
+  // The grid holds particlesPerCell u32 indices for each of the SIZE² cells.
+  _checkGridFits(device, size, particlesPerCell) {
+    const gridBytes = 4 * size * size * particlesPerCell;
+    const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
+    if (gridBytes > limit) {
+      throw new Error(`SIZE ${size} needs a ${gridBytes} byte grid buffer, the device allows ${limit}`);
+    }
+  }
+
   running(){
     return this.physicsInterval !== undefined
   }
@@ -64,17 +79,63 @@ export default class Engine {
     this.collisionPass.debug(on)
   }
 
+  // Slow motion: runs fewer steps per real second, dt stays the same.
   speed(percentage) {
     this._speed = percentage;
-    if(this.physicsInterval){
-      clearInterval(this.physicsInterval);
+    this._restart();
+  }
+
+  // Changes dt (= 1 / stepsPerSecond) and so the gravity step.
+  // Velocity is implicit (position - prev_position, per step), so moving particles change speed
+  // with the step rate. Resting piles are unaffected.
+  setStepsPerSecond(stepsPerSecond) {
+    this.stepsPerSecond = stepsPerSecond;
+    this.globalsBuffer.setStepsPerSecond(stepsPerSecond);
+    this._restart();
+  }
+
+  // Grid-sort + collision passes per step. Takes effect on the next step.
+  setSolverIterations(iterations) {
+    this.solverIterations = iterations;
+  }
+
+  // Scatter the particles randomly again, at rest, and restart the step count.
+  reset() {
+    this.particleBuffer.randomize();
+    this.step = 0;
+    this._restart();
+  }
+
+  _restart() {
+    if (this.physicsInterval) {
+      this.stop();
       this.start();
     }
   }
 
   start() {
     this.debug(false)
-    this.physicsInterval = setInterval(this.physicsLoop, (1000 / (this.stepsPerSecond * (this._speed / 100))));
+    // Browsers clamp setInterval to ~4ms, so one step per tick can't reach more than ~250 steps/s.
+    // Instead tick at most every 4ms and run however many steps are due by now.
+    const target = this.targetStepsPerSecond();
+    this._loopStart = performance.now();
+    this._loopSteps = 0;
+    this.physicsInterval = setInterval(this._tick, Math.max(4, 1000 / target));
+  }
+
+  _tick = () => {
+    const due = Math.floor((performance.now() - this._loopStart) * this.targetStepsPerSecond() / 1000);
+    const owed = due - this._loopSteps;
+    // Don't queue more work than the GPU is getting through: keep at most maxQueuedSteps in flight.
+    // Steps that don't fit are dropped, not caught up later, so a slow GPU means slow motion
+    // (the red physics indicator) instead of an ever-growing backlog and a frozen render loop.
+    const maxQueuedSteps = 8;
+    const steps = Math.max(0, Math.min(owed, maxQueuedSteps - this.stepsInFlight));
+    this._loopSteps += owed - steps; // drop the debt that doesn't fit
+    for (let i = 0; i < steps; i++) {
+      this.physicsLoop();
+    }
+    this._loopSteps += steps;
   }
 
   stop() {

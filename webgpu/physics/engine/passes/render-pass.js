@@ -1,18 +1,8 @@
-const shader = /*wgsl*/`
-  struct GlobalVars {
-    gravity: vec2i, // (x,y) acceleration
-    min: i32,
-    max: i32,
-    render_scale: i32, // for scaling down to clip_space
-    sps_2: i32, // steps per second squared
-    size: i32, // size of the simulation
-  };
-  
-  struct Particle {
-    position: vec2f,
-    prev_position: vec2f,
-  };
+import { GLOBALS_STRUCT, PARTICLE_STRUCT } from "../shader-structs.js";
 
+const shader = /*wgsl*/`
+  ${GLOBALS_STRUCT}  
+  ${PARTICLE_STRUCT}
   @group(0) @binding(0) var<storage, read> particles: array<Particle>;
   @group(0) @binding(1) var<uniform> globals: GlobalVars;
   @group(0) @binding(2) var<storage, read> colors: array<vec4f>;
@@ -26,20 +16,20 @@ const shader = /*wgsl*/`
   fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
       var out: VertexOutput;
       let particle = particles[index];
-      let velocity = particle.position - particle.prev_position;
+      // Both in fixed point units per step; the scale cancels out in the ratio.
+      let velocity = vec2f(particle.position - particle.prev_position);
       let dist_sq = dot(velocity, velocity);
-      let gravity_step = vec2f(globals.gravity/(128));
-      let gravity_sq = dot(gravity_step, gravity_step);
-      // fully white when velocity > gravity
-      // fully blue when velocity = 0
-      let color_scale = min(dist_sq / gravity_sq, 1);
+      // Fully blue at rest, fully white at or above the speed reached after 2 s of free fall
+      // (reference precomputed on the CPU from steps/s, see globals-buffer.js).
+      let color_scale = min(dist_sq * globals.inv_ref_speed_sq, 1.0);
       let white = vec4f(1.0, 1.0, 1.0, 1.0);
       let blue = vec4f(0.0, 0.0, 1.0, 1.0);
       let color = colors[index];
 
       // Scale to clip space [-1,1]
       // World [0, SIZE) -> clip space [-1, 1)
-      let f_pos = particle.position / f32(globals.render_scale) - 1.0;
+      let world = vec2f(particle.position) * globals.inv_scale;
+      let f_pos = world / (f32(globals.size) * 0.5) - 1.0;
       out.position = vec4<f32>(f_pos, 0.0, 1.0); // Normalize to clip space
       out.color = mix(blue, white, color_scale);
       return out;

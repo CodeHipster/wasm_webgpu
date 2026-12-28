@@ -95,6 +95,14 @@ Extra: Take velocity into account when particles collide. So that when we have a
 
 
 
+### store as ints, compute in floats - DONE
+- positions are fixed-point i32 with a power-of-two scale: shift = 30 - log2(SIZE)
+  - integration, gravity and clamping are exact integer adds
+  - grid lookup is position >> shift
+  - collision subtracts in ints, converts the small diff to f32, rounds the push back to fixed point
+- SIZE can be any power of two (?size= in the url). The device asks for the adapter's max buffer size, so 2048 (tested) and 4096 (untested) fit the grid.
+- same throughput as the float engine, precision is the same everywhere in the box
+
 ### use observable controls for the engine
 So it is easy for the control visuals to update when state changes in the engine.
 
@@ -102,7 +110,7 @@ So it is easy for the control visuals to update when state changes in the engine
 - size
 - pixels
 - stiffness
-- ips
+- ips - DONE (steps/s input, plus solver iterations and a reset button)
 - fps
 - pixel faucet on click/touch
 

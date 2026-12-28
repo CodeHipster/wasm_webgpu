@@ -43,6 +43,36 @@ export default class Controls {
     this.gpuQueueDiv.style.backgroundColor = this.peakStepsInFlight > 4 ? "#f88" : "white";
   }
 
+  // A labelled number input. onChange gets the parsed integer, only when it's valid.
+  _numberInput(label, value, min, max, onChange) {
+    const row = document.createElement('label');
+    row.style.display = 'flex';
+    row.style.justifyContent = 'space-between';
+    row.style.gap = '4px';
+    row.style.backgroundColor = "white";
+    row.style.borderRadius = "2px";
+    row.style.padding = "0 4px";
+    row.textContent = label;
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = min;
+    input.max = max;
+    input.value = value;
+    input.style.width = '5em';
+    input.addEventListener("change", () => {
+      const n = parseInt(input.value, 10);
+      if (isNaN(n) || n < min || n > max) {
+        input.value = value; // put back the last valid value
+        return;
+      }
+      value = n;
+      onChange(n);
+    });
+    row.appendChild(input);
+    return row;
+  }
+
   _statDiv() {
     const div = document.createElement('div');
     div.style.backgroundColor = "white";
@@ -99,6 +129,20 @@ export default class Controls {
       }
     });
 
+    const stepsPerSecondInput = this._numberInput('steps/s', this.engine.stepsPerSecond, 1, 4096,
+      n => this.engine.setStepsPerSecond(n));
+    const iterationsInput = this._numberInput('solver iterations', this.engine.solverIterations, 1, 64,
+      n => this.engine.setSolverIterations(n));
+
+    const resetButton = document.createElement('button');
+    resetButton.textContent = 'Reset (randomize)';
+    resetButton.addEventListener("click", () => {
+      this.engine.reset();
+      // Start a fresh measuring window, the step count went back to 0.
+      this.statsWindowStart = performance.now();
+      this.statsWindowStartStep = this.engine.step;
+    });
+
     const stepButton = document.createElement('button');
     stepButton.textContent = 'Single Step';    
     stepButton.addEventListener("click", () => {
@@ -136,10 +180,13 @@ export default class Controls {
     container.appendChild(this.stepCountDiv);
     container.appendChild(this.ips);
     container.appendChild(slider);
+    container.appendChild(stepsPerSecondInput);
+    container.appendChild(iterationsInput);
     container.appendChild(this.debugButton);
     container.appendChild(startStopButton);
     container.appendChild(stepButton);
     container.appendChild(stepToContainer);
+    container.appendChild(resetButton);
 
     document.body.appendChild(container);
   }
