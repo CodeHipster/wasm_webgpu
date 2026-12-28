@@ -1,8 +1,9 @@
-import { GLOBALS_STRUCT, PARTICLE_STRUCT } from "../shader-structs.js";
+import { GLOBALS_STRUCT, PARTICLE_STRUCT, CLAMP_TO_BOX_FN } from "../shader-structs.js";
 
 const shader = /* wgsl */`
   ${GLOBALS_STRUCT}
   ${PARTICLE_STRUCT}
+  ${CLAMP_TO_BOX_FN}
   @group(0) @binding(0) var<storage, read_write> particles: array<Particle>;
   @group(0) @binding(1) var<uniform> globals: GlobalVars;
 
@@ -20,7 +21,7 @@ const shader = /* wgsl */`
     p.prev_position = temp;
 
     // Apply boundary constraints (keep particles inside the box)
-    p.position = clamp(p.position, vec2i(globals.min), vec2i(globals.max));
+    p.position = clamp_to_box(p.position, i);
 
     particles[i] = p;
   }

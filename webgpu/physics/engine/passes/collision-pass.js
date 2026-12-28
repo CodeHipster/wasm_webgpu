@@ -1,4 +1,4 @@
-import { GLOBALS_STRUCT, PARTICLE_STRUCT } from "../shader-structs.js";
+import { GLOBALS_STRUCT, PARTICLE_STRUCT, CLAMP_TO_BOX_FN } from "../shader-structs.js";
 
 const shader = /*wgsl*/`
   const MAX_PARTICLES_PER_CELL: u32 = 30; // 1024 * 1024 * 30 * 4 bytes is close to the 128MiB max storage size, so SIZE <= 1024
@@ -17,6 +17,7 @@ const shader = /*wgsl*/`
 
   ${GLOBALS_STRUCT}
   ${PARTICLE_STRUCT}
+  ${CLAMP_TO_BOX_FN}
   // Get byte index of grid[0 -> SIZE] in the array
   // The array is concatenated rows
   // with each cell taking (x + y) * 30 bytes.
@@ -95,7 +96,7 @@ const shader = /*wgsl*/`
         // grid lookups never see a position outside [0, SIZE).
         // Back to fixed point. round() instead of a truncating cast, so small pushes aren't shrunk towards 0.
         let push = vec2i(round(total * globals.scale));
-        particles[particle_index].position = clamp(p.position + push, vec2i(globals.min), vec2i(globals.max));
+        particles[particle_index].position = clamp_to_box(p.position + push, particle_index);
       }
   }
 `

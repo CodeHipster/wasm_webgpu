@@ -23,3 +23,18 @@ export const PARTICLE_STRUCT = /*wgsl*/`
     prev_position: vec2i,
   };
 `;
+
+// Keeps a particle inside the box. Shared by every pass that moves particles, so the walls stay identical.
+// Needs a module-scope `globals: GlobalVars` (WGSL doesn't care about declaration order).
+//
+// Each particle gets its own wall, 0-15/256 of a diameter inside the box. With one exact wall, every
+// clamped particle shares the same x (or y): their pushes are then purely along the wall, so a
+// perfectly aligned column forms and nothing (fixed point is exact) ever knocks it over.
+// The inset only moves walls inwards, so grid lookups still stay within [0, SIZE).
+export const CLAMP_TO_BOX_FN = /*wgsl*/`
+  fn clamp_to_box(pos: vec2i, particle_index: u32) -> vec2i {
+    let h = (particle_index * 2654435761u) >> 28u;    // Knuth hash of the index: 0..15
+    let inset = i32(h << (globals.shift - 8u));        // shift >= 8, see fixed-point.js
+    return clamp(pos, vec2i(globals.min + inset), vec2i(globals.max - inset));
+  }
+`;
