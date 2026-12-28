@@ -16,7 +16,7 @@ const SIZE = Number(params.get("size") ?? 1024)
 // const PARTICLE_COUNT = 8_388_608; // max buffer size
 // const PARTICLE_COUNT = 1024 * 1023 * 4 -1; // max for compute dispatch groups
 // Override with ?particles=50000 in the URL.
-const PARTICLE_COUNT = Number(params.get("particles") ?? 300000)
+const PARTICLE_COUNT = Number(params.get("particles") ?? 700000)
 
 async function main() {
 

@@ -174,6 +174,14 @@ export default class Controls {
     this.physicsDiv = this._statDiv();
     this.gpuQueueDiv = this._statDiv();
 
+    // Fixed for the lifetime of the engine, so read-only. Set them with ?size= and ?particles= in the URL.
+    const sizeDiv = this._statDiv();
+    sizeDiv.textContent = `size: ${this.engine.size}`;
+    const particleCountDiv = this._statDiv();
+    particleCountDiv.textContent = `particles: ${this.engine.particleCount.toLocaleString()}`;
+
+    container.appendChild(sizeDiv);
+    container.appendChild(particleCountDiv);
     container.appendChild(this.fpsDiv);
     container.appendChild(this.physicsDiv);
     container.appendChild(this.gpuQueueDiv);

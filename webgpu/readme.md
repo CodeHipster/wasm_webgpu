@@ -20,5 +20,5 @@ cargo install miniserve
 
 run
 ```
-miniserve . --index "index.html" -p 8080
+miniserve . --index "index.html" -p 8080 --header "Cache-Control: no-store"
 ```
