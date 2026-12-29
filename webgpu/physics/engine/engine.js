@@ -25,7 +25,7 @@ export default class Engine {
     // Particle centres stay 1 diameter away from the walls.
     const min = 1; // in world units (diameters)
     const max = this.size - 1;
-    this.stepsPerSecond = 200 // run the verlet integrator at 256 steps per second. dt = 1 / stepsPerSecond
+    this.stepsPerSecond = 200 // run the verlet integrator at 200 steps per second. dt = 1 / stepsPerSecond
     this._speed = 100; // speed in percentage on which the simulation runs
     this.step = 0;
     // Collision is a Jacobi-style solver: one iteration only pushes information one particle further.

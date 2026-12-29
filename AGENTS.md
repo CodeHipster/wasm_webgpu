@@ -7,14 +7,15 @@ Guidance for AI agents (and humans) working in this repository.
 Run a **Verlet-integration particle physics simulation in the browser**, at massive scale.
 
 - Original goal (see `readme.md`): 100,000 particles at 30 fps.
-- That goal has been exceeded: the integer-based WebGPU engine on `main` reached
-  **400,000 particles at 60 fps** (commit `e0a372b`, "v1 is a wrap").
+- That goal has been exceeded: the original integer-based WebGPU engine reached
+  **400,000 particles at 60 fps** (commit `e0a372b`, "v1 is a wrap"). `main` has since moved to
+  an int/float hybrid engine.
 - The project started with WASM (physics) + WebGL (rendering) experiments, but the
   active direction is now **WebGPU for everything**: compute shaders for the physics and a
   render pipeline for drawing, all on the GPU, with no CPU round-trips in the hot loop.
-- Next ambitions (from `webgpu/physics/todo.md`): a float-based engine, runtime controls
-  (size, particle count, stiffness, steps per second, fps, a "particle faucet" on click/touch),
-  mobile accelerometer gravity, refresh-rate detection, and GPU profiling.
+- Next ambitions (from `webgpu/physics/todo.md`): more runtime controls (size, particle
+  count, stiffness, fps), engine stability monitoring, better memory locality by reordering
+  particles, mobile accelerometer gravity, refresh-rate detection, and GPU profiling.
 
 Prefer changes that keep the simulation fully GPU-resident and scale to millions of particles.
 Performance and correctness of the physics both matter more than code abstraction.
@@ -39,6 +40,7 @@ webgpu/
     debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, reset
     fps.js                FPS tracker
     todo.md               Design notes, done items, and the roadmap. Read this first
+    decisions.md          Decision log: design choices and the reasons behind them
     engine/
       engine.js           Orchestrates the passes; physics loop vs. render loop
       fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
@@ -59,7 +61,7 @@ The demos outside `webgpu/physics/` are historical stepping stones. Don't modify
 
 - **Two independent loops** (`engine.js`):
   - The *physics loop* ticks on `setInterval` (at most every 4 ms, the browser clamp) and runs
-    as many steps as are due for `stepsPerSecond` (default 256, dt = 1/stepsPerSecond) scaled
+    as many steps as are due for `stepsPerSecond` (default 200, dt = 1/stepsPerSecond) scaled
     by `speed`%. It keeps at most 8 steps in flight on the GPU and drops steps beyond that, so a
     slow GPU shows as slow motion instead of a growing backlog. Each step encodes:
     gravity/integrate/clip → `solverIterations` × (grid sort → collision), then submits.
@@ -92,7 +94,8 @@ The demos outside `webgpu/physics/` are historical stepping stones. Don't modify
   requests the adapter's max (4 GiB on Apple silicon), which fits 2048 (tested) and 4096 (untested).
   `Engine._checkGridFits` throws a clear error when the grid doesn't fit.
 - **Collision**: each thread checks every particle in the 9 surrounding cells, adds up its
-  *own* displacement (half the overlap along the unit direction, at 80% for dampening) and
+  *own* displacement (half the overlap along the unit direction, at 50% for stability;
+  higher values can make deep piles explode) and
   writes only its own particle once. Each pair is evaluated twice, once from each side. In
   exchange there are no write races or order bias. Never write to another thread's particle:
   last-write-wins on shared particles caused a systematic drift toward the bottom-left.
@@ -106,25 +109,29 @@ The demos outside `webgpu/physics/` are historical stepping stones. Don't modify
 
 ## Branches
 
-- `main`: the **integer-based** engine. Positions are stored as scaled `u32`/`i32` so that
-  atomic adds could be used for displacement (see the overflow / bit-shift notes in `todo.md`).
-  This is the stable 400k @ 60 fps version.
-- `float-based`: **work in progress**. A rewrite to `f32` positions ("build it completely in
-  floats" in `todo.md`). Gravity and collision work. Known open issues on this branch:
+- `main`: the current engine, the **int/float hybrid**. Stores positions as fixed-point `i32` with
+  a power-of-two scale and does the collision math in `f32` (see "Number format" above). Known
+  open issues:
   - Collision reads neighbour positions from the same buffer it writes, so a neighbour may
     already have moved this step. This is minor and not directional. A double-buffered position
     buffer would make the step fully deterministic if that's ever needed.
   - The `collisions` debug count counts each pair twice (once from each side).
-  - `todo.md` bug: grid size < 20 makes particles fall up.
-  - `main.js` is set to a small debug config (`SIZE = 32`, `PARTICLE_COUNT = 64`).
+  - `todo.md` bug: grid size < 20 makes particles fall up (not rechecked on the hybrid engine).
+- `reorganisation`: branched off `main` at `8893ec8`.
 
-- `int-float-hybrid`: built on `float-based`. Stores positions as fixed-point `i32` with a
-  power-of-two scale and does the collision math in `f32` (see "Number format" above). Same
-  throughput as `float-based` (174 vs 177 steps/s at 300k particles, 4 iterations, M3 Max),
-  with uniform precision across the box and any power-of-two SIZE.
+Older engines, kept for reference and already contained in `main`'s history:
 
-Check which branch you're on before reasoning about number formats. Code and comments may
-still mention the integer scheme on `float-based`.
+- `integer-engine` (tag, `af6aaa3`): the last commit of the **integer-based** engine, the
+  400k @ 60 fps version. Positions are scaled integers so that atomic adds could be used for
+  displacement (see the overflow / bit-shift notes in `todo.md`). `v1` tags the commit before it.
+- `float-based` (branch, `1711290`): the rewrite to `f32` positions. Superseded by the hybrid, which
+  has the same throughput (174 vs 177 steps/s at 300k particles, 4 iterations, M3 Max) but uniform
+  precision across the box.
+- `int-float-hybrid` (branch): where the hybrid was built. Fully merged, same commit as `main`
+  when `reorganisation` was created.
+
+Check which branch or tag you're on before reasoning about number formats. Code and comments may
+still mention the older integer scheme.
 
 ## Running
 
@@ -155,5 +162,6 @@ highlighting `/*wgsl*/` literals, and `cargo install cargo-wgsl` for validation.
   (65,535 per dimension, at workgroup size 64), and uniform alignment.
 - Avoid CPU readbacks in the non-debug path.
 - Keep `todo.md` up to date. Mark items `- DONE` when they're completed, in the existing style.
+- Record design decisions, with the reasons, in `webgpu/physics/decisions.md`.
 - Commit messages are short and lowercase-ish; `WIP ...` is fine for in-progress work on a
   feature branch.

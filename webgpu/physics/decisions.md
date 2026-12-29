@@ -1,0 +1,160 @@
+# Decision log
+
+Design decisions for the physics engine, and the reasons behind them. Add new decisions at the bottom.
+
+## 1. Store positions as integers, compute collisions in floats
+
+**Decision:** positions are fixed-point `i32` with a power-of-two scale. The collision math runs in `f32`.
+
+**Why:**
+- **Performance:** adding particles to the grid is cheap. The cell of a particle is a bit shift
+  (`position >> shift`), without any float conversion or rounding.
+- **Precision:** a float has less precision the larger the number gets, so particles far from the
+  origin, towards the far edges of the box, are less accurate. With too little accuracy the engine
+  becomes unstable: particles "quantum tunnel", clipping through each other instead of colliding.
+  Integers have the same precision everywhere in the box.
+
+At `SIZE = 1024`, an `f32` position has 2^14 steps per particle diameter near the far edge. The
+fixed-point format has 2^20 everywhere.
+
+**How the two combine:** collision subtracts two positions as integers, which is exact, and only
+converts the small difference to `f32`. Floats are precise for small numbers, and they avoid the
+overflow problems that squared distances have in integers.
+
+**Consequences:**
+- `SIZE` has to be a power of two.
+- Never subtract two positions in `f32`, that brings the precision loss back.
+
+## 2. One particle size, equal to the grid cell size
+
+**Decision:** every particle has a diameter of 1, and a grid cell is 1 x 1.
+
+**Why:** a collision check only has to look at 9 cells: the particle's own cell and the 8 around it.
+Two particles touch when their centers are less than 1 diameter apart, so a particle can never
+touch one whose center is more than one cell away.
+
+**Consequences:**
+- Mixing particle sizes isn't possible without changing the grid. Cells would have to be as large as
+  the largest particle, so with many small particles each cell holds more of them to check.
+- `SIZE` sets both the size of the box in particle diameters and the number of grid cells per side.
+
+## 3. Draw the particles in a shader
+
+**Decision:** particles are drawn by a WebGPU render pipeline (`render-pass.js`), not with the
+browser's own drawing technologies, such as canvas 2D, SVG or DOM elements.
+
+**Why:** performance. The browser's drawing technologies can't handle this number of particles. They
+need work on the CPU for every particle, every frame. They would also need the positions copied back
+from the GPU, where the physics runs. The vertex shader reads the particle buffer directly, so all
+particles are drawn with a single draw call and nothing is copied.
+
+**Consequences:**
+- Particles are drawn as points (`point-list`), which in WebGPU are always 1 pixel. Drawing larger
+  particles or circles means drawing a quad (two triangles) per particle.
+- Anything that changes how a particle looks, such as the color by velocity, has to be written in WGSL.
+
+## 4. Each particle only moves itself
+
+**Decision:** when two particles collide, each one calculates and applies its own half of the push. A
+thread never writes to a particle other than its own.
+
+**Why:** thousands of threads run at the same time. When threads also moved the other particle, two of
+them could write to the same particle and only the last write survived. The lost pushes made all
+particles drift to the bottom left. Writing only your own particle needs no atomics on positions.
+
+**Consequences:**
+- Every pair is calculated twice, once from each side.
+- A neighbor may already have moved in the same pass, because positions are read from and written to the
+  same buffer. The effect is minor and has no fixed direction. A second position buffer would solve it.
+
+## 5. Softer pushes, repeated several times per step
+
+**Decision:** a collision only corrects 50% of the overlap. The grid sort and collision passes are
+repeated a number of times per step (`solverIterations`).
+
+**Why:** a particle in a pile touches about 6 others, and all their pushes are added up. At 80% the
+total was too much: the jitter grew every step until the pile exploded. A softer push is stable, but
+one pass only reaches the direct neighbors, which isn't enough to hold up a deep pile. Repeating it is.
+
+**Consequences:**
+- The grid is rebuilt for every iteration, because the previous one moved particles. This makes the
+  number of iterations one of the main performance settings.
+- Too few iterations lets deep piles compress, which can make them explode again.
+
+## 6. Physics runs separately from rendering, and slows down when the GPU can't keep up
+
+**Decision:** physics has its own loop with a fixed time step, independent of the frame rate. At most
+8 steps are queued on the GPU. Steps that don't fit are dropped, not caught up later.
+
+**Why:**
+- Small time steps give more accurate physics, so it runs more often than the screen refreshes.
+- With a fixed time step the physics doesn't depend on the screen's refresh rate.
+- Without a limit, a slow GPU gets an ever-growing queue, which freezes the rendering.
+
+**Consequences:**
+- On a slow GPU the simulation runs in slow motion, instead of becoming less accurate or freezing.
+- Velocity is stored as distance per step, so changing the steps per second while running also changes
+  the speed of moving particles.
+
+## 7. Every particle has a slightly different wall
+
+**Decision:** the wall is up to 15/256 of a diameter further inwards, depending on the particle's index.
+
+**Why:** with one exact wall, all particles against it get exactly the same x (or y). They then only
+push each other along the wall and stack into a perfectly straight column. Integer positions are
+exact, so no rounding error ever knocks it over.
+
+**Consequences:**
+- The offset is based on the index and not random, so a particle always has the same wall.
+- Every pass that moves particles has to use the shared `clamp_to_box`.
+
+## 8. Verlet integration
+
+**Decision:** a particle stores its current and previous position. Its velocity is the difference
+between the two and isn't stored.
+
+**Why:** performance and simplicity. Moving a particle is a few integer additions. When a collision
+pushes a particle, its velocity changes along with it, so the collision pass only has to write a
+position. No separate velocity update is needed.
+
+It takes 16 bytes per particle. That is low, but the same as storing a position and a velocity, so memory
+is not what sets it apart from other simple methods.
+
+**Consequences:**
+- Pushing overlapping particles apart also adds speed. A large overlap gives a large speed, which is
+  how piles explode.
+- Bounciness and friction can't be set directly, they would have to be added by changing the previous position.
+
+## 9. A fixed 30 slots per grid cell (starting value)
+
+**Decision:** every grid cell has room for 30 particle indices, whether they are used or not.
+
+**Why:** a starting value to work with, still to be optimized. Fixed slots keep adding a particle
+simple: one atomic add gives the slot. At `SIZE = 1024`, 30 slots just fit the default 128 MiB buffer limit.
+
+**Consequences:**
+- The grid takes about 126 MB at `SIZE = 1024`, most of it empty. Without overlap at most 4 particles
+  fit in a cell.
+- Particles that don't fit in a full cell are silently skipped by their neighbors' collision checks.
+
+## 10. 200 steps per second with 2 solver iterations (for now)
+
+**Decision:** the defaults are 200 steps per second and 2 solver iterations per step.
+
+**Why:** it looks stable with more than 1 million particles, without GPU lag on an M3 MacBook.
+
+**Revisit:** when engine stability can be measured (see "monitor engine stability" in `todo.md`). So
+far it is only judged by eye and on one machine. Fast particles are the main risk: a fall over the full
+height at `SIZE = 1024` reaches about 0.7 diameter per step, while passing through other particles
+becomes a risk above roughly 0.25.
+
+## 11. Plain JavaScript, without a build step or libraries
+
+**Decision:** the project is plain ES modules that use the browser's WebGPU interface directly.
+
+**Why:** simplicity and reliability. JavaScript and the WebGPU interface rarely change in ways that
+break existing code, and there are no dependencies to keep up to date.
+
+**Consequences:**
+- There are no type checks, and shader errors only show up when the page runs.
+- The page needs a browser with WebGPU support.

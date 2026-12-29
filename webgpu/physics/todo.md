@@ -5,7 +5,7 @@ size < 20 makes the particles fall up?
 
 simulation explodes when pressure gets high (deep piles) - DONE
   - summed (Jacobi) collision push of 80% overshoots with ~6 contacts per particle; lowered to 50%
-  - one solver iteration per step can't hold up a deep pile; now 8 grid-sort + collision iterations per step
+  - one solver iteration per step can't hold up a deep pile; now several grid-sort + collision iterations per step (default 2, see decisions.md)
   - clamp to the box after collision too, so grid lookups stay in bounds
 
 ## Goal
@@ -72,7 +72,7 @@ Extra: Take velocity into account when particles collide. So that when we have a
 #### debugging collision detection - DONE
 - DONE - add color to particles
 - render on a different scale, maybe use a different renderer https://webgpufundamentals.org/webgpu/lessons/webgpu-points.html
-- render circles
+- render circles (see "zoom in, with circles when particles are large enough")
 - DONE make engine manually steppable
 - DONE log velocity
 - DONE log physics scale values
@@ -118,6 +118,29 @@ So it is easy for the control visuals to update when state changes in the engine
 - fps
 - pixel faucet on click/touch - DONE (click the canvas, particles/s input, default 5000)
 
+### zoom in, with circles when particles are large enough
+Zoom in on a part of the grid. The zoom level decides how particles are drawn: single pixels when individual particles are barely visible, circles when they are large enough to see the shape.
+
+Zoom:
+- scroll / pinch to zoom around the cursor, drag to pan, and a button to reset to the full box
+- camera uniform (center + zoom), only used by render-pass.js. The physics doesn't know about it
+- subtract the camera center in fixed point, before converting to f32, so positions stay precise when zoomed in far
+- faucet clicks have to go through the camera too (debug-controls.js now assumes the full box is visible), and a drag should not add a faucet
+
+Level of detail, based on pixels per particle diameter (canvas pixels / visible diameters):
+- below ~3 pixels: points, 1 vertex and 1 pixel per particle, as it is now
+  - points are always 1 pixel, so there are gaps between particles when a diameter is 2-3 pixels. Keep the canvas at 1 pixel per visible diameter in this mode, like now, and let css scale it up
+- above ~3 pixels: circles, with the canvas matched to the screen resolution
+  - one triangle around the circle (3 vertices) instead of a quad of 2 triangles (6 vertices)
+  - fragment shader discards pixels outside the circle, no blending
+  - color is calculated per particle, pass it with flat interpolation
+- two render pipelines, pick one per frame on the cpu. No per particle check in the shader
+- tune the switch point, and avoid flickering between the two when zooming around it
+
+Performance:
+- particles outside the view are clipped, but still cost vertex work. If that is too slow, use the grid to only draw the visible cells
+- the full view should be as fast as before. Compare fps and steps/s for: full view, just above the switch point (worst case, most circles visible), and zoomed in far
+
 ### add mobile accelerometer input for gravity
 
 ### detect refreshrate of browser instead of assuming 60
@@ -143,6 +166,13 @@ Implementation:
 - read back async, never wait on it in the physics loop. Show next to the fps counter, with a warning colour
 - calibrate the limits against a stable run and an exploding run
 - use it to find the fewest solver iterations that keep the 99th percentile overlap low (~10%)
+
+### optimize the number of slots per grid cell
+Now 30, a starting value. Without overlap at most 4 particles fit in a cell, so most of the grid buffer is empty.
+- needs headroom for overlap: compressed piles, faucets and the random start (about 9 in the fullest cell with 1M particles at size 1024)
+- 16 slots would halve the grid buffer. Check the max particles per cell first, see "monitor engine stability"
+- 30 is hardcoded in engine.js, grid-sort-pass.js (shader and debug log) and collision-pass.js. Move it to one place
+- alternative: a compact sorted list without empty slots, at the cost of extra passes
 
 ### only count collisions in debug mode
 Every colliding particle does an atomicAdd on the same collision_count, but the value is only read by debugLog().
