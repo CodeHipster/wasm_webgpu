@@ -20,7 +20,7 @@ const shader = /*wgsl*/`
 
   @compute @workgroup_size(64)
   fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-      if(id.x >= arrayLength(&particles)){return;}
+      if(id.x >= globals.particle_count){return;}
 
       let particle_index = id.x;
 

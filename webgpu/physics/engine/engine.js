@@ -4,6 +4,7 @@ import CollisionPass from "./passes/collision-pass.js";
 import UpdateGravityClipPass from "./passes/update-gravity-clip-pass.js";
 import GridSortPass from "./passes/grid-sort-pass.js";
 import RenderPass from "./passes/render-pass.js";
+import Faucet from "./faucet.js";
 import { fractionBits } from "./fixed-point.js";
 
 export default class Engine {
@@ -11,7 +12,6 @@ export default class Engine {
   constructor(device, textureFormat, particleCount, size) {
     this.size = size
     this.device = device;
-    this.particleCount = particleCount;
 
     const particlesPerCell = 30;
 
@@ -25,27 +25,37 @@ export default class Engine {
     // Particle centres stay 1 diameter away from the walls.
     const min = 1; // in world units (diameters)
     const max = this.size - 1;
-    this.stepsPerSecond = 256 // run the verlet integrator at 256 steps per second. dt = 1 / stepsPerSecond
+    this.stepsPerSecond = 200 // run the verlet integrator at 256 steps per second. dt = 1 / stepsPerSecond
     this._speed = 100; // speed in percentage on which the simulation runs
     this.step = 0;
     // Collision is a Jacobi-style solver: one iteration only pushes information one particle further.
     // In a deep pile that isn't enough to hold up the weight above, so particles get crushed together
     // and the overlap turns into velocity (explosions). Several iterations per step keep piles stiff.
-    this.solverIterations = 8;
+    this.solverIterations = 2;
 
     // Physics steps submitted to the GPU that haven't finished yet.
     // _tick stops submitting above maxQueuedSteps, so this stays small; at the cap the GPU is the bottleneck.
     this.stepsInFlight = 0;
     this.maxStepsInFlight = 0; // peak since the last resetMaxStepsInFlight()
 
-    const workgroupCount = this.particleCount / 64 + 1
+    // Buffers can't grow, so reserve room for the particles that faucets add:
+    // one per cell, which is a nearly full box, within what a single dispatch and buffer can handle.
+    const maxPerDispatch = device.limits.maxComputeWorkgroupsPerDimension * 64;
+    const maxPerBuffer = Math.floor(Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize) / 16);
+    this.maxParticles = Math.max(particleCount, Math.min(size * size, maxPerDispatch, maxPerBuffer));
+    this.faucets = [];
+    this.faucetRate = 5000; // particles per simulated second, for each faucet
+
+    const workgroupCount = this._workgroupCount(particleCount);
 
     // const gravity = [0, 0];
     const gravity = [0, -10] // in units per second²
-    this.globalsBuffer = new GlobalsBuffer(device, gravity, size, this.shift, min, max, this.stepsPerSecond)
+    // Faucet particles start at the speed of a fall over half the box height.
+    this.faucetSpeed = Math.sqrt(2 * 10 * size / 2);
+    this.globalsBuffer = new GlobalsBuffer(device, gravity, size, this.shift, min, max, this.stepsPerSecond, particleCount)
     const globalsGpuBuffer = this.globalsBuffer.buffer;
 
-    this.particleBuffer = new ParticleBuffer(device, particleCount, this.shift, min, max);
+    this.particleBuffer = new ParticleBuffer(device, particleCount, this.maxParticles, this.shift, min, max);
     const particleGpuBuffer = this.particleBuffer.gpuBuffer();
     const colorBuffer = this.particleBuffer._gpuColorBuffer;
 
@@ -57,6 +67,51 @@ export default class Engine {
     const gridBuffer = this.gridSortPass.gridBuffer;
     const gridCountBuffer = this.gridSortPass.gridCountBuffer;
     this.collisionPass = new CollisionPass(device, globalsGpuBuffer, particleGpuBuffer, gridBuffer, gridCountBuffer, particleCount, workgroupCount);
+  }
+
+  // Live particles, including the ones added by faucets.
+  get particleCount() {
+    return this.particleBuffer.particleCount;
+  }
+
+  _workgroupCount(particleCount) {
+    return Math.ceil(particleCount / 64);
+  }
+
+  // Tell the shaders, dispatches and draw call how many particles are live now.
+  _syncParticleCount() {
+    this.globalsBuffer.setParticleCount(this.particleCount);
+    const workgroupCount = this._workgroupCount(this.particleCount);
+    this.gravityPass.workgroupCount = workgroupCount;
+    this.gridSortPass.workgroupCount = workgroupCount;
+    this.collisionPass.workgroupCount = workgroupCount;
+    this.renderPass.particleCount = this.particleCount;
+  }
+
+  // Position in world units. Pours while the physics runs, until the particle buffer is full.
+  addFaucet(x, y) {
+    this.faucets.push(new Faucet(x, y, this.particleBuffer.min, this.particleBuffer.max));
+  }
+
+  removeFaucets() {
+    this.faucets = [];
+  }
+
+  // Particles per simulated second, for each faucet.
+  setFaucetRate(particlesPerSecond) {
+    this.faucetRate = particlesPerSecond;
+  }
+
+  // Add the particles the faucets pour during one step. Queued writes land before the step's submit.
+  _runFaucets() {
+    const before = this.particleCount;
+    for (const faucet of this.faucets) {
+      const room = this.maxParticles - this.particleCount;
+      if (room === 0) break;
+      const particles = faucet.emit(this.faucetRate, this.stepsPerSecond, this.faucetSpeed, room);
+      if (particles.length > 0) this.particleBuffer.append(particles);
+    }
+    if (this.particleCount !== before) this._syncParticleCount();
   }
 
   // The grid holds particlesPerCell u32 indices for each of the SIZE² cells.
@@ -99,9 +154,12 @@ export default class Engine {
     this.solverIterations = iterations;
   }
 
-  // Scatter the particles randomly again, at rest, and restart the step count.
+  // Remove the faucets and the particles they added, scatter the initial particles randomly again,
+  // at rest, and restart the step count.
   reset() {
+    this.removeFaucets();
     this.particleBuffer.randomize();
+    this._syncParticleCount();
     this.step = 0;
     this._restart();
   }
@@ -167,6 +225,7 @@ export default class Engine {
   // The physics loop has no dependency. But we want to have a higher call rate to have less artifacts in the physics.
   physicsLoop = async () => {
     this.step++;
+    this._runFaucets();
     const commandEncoder = this.device.createCommandEncoder();
 
     // Gravity pass 

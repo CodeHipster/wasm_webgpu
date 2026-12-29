@@ -7,7 +7,7 @@ const REFERENCE_SECONDS = 2;
 export default class GlobalsBuffer{
 
   // gravity is in world units (diameters) per second², min/max are in world units.
-  constructor(device, gravity, size, shift, min, max, stepsPerSecond){
+  constructor(device, gravity, size, shift, min, max, stepsPerSecond, particleCount){
     this.device = device;
     this.gravity = gravity;
     this.size = size;
@@ -15,6 +15,7 @@ export default class GlobalsBuffer{
     this.scale = 2 ** shift;
     this.min = Math.round(min * this.scale);
     this.max = Math.round(max * this.scale);
+    this.particleCount = particleCount;
     this.buffer = this._buffer(device)
     this.setStepsPerSecond(stepsPerSecond);
   }
@@ -40,6 +41,12 @@ export default class GlobalsBuffer{
     this._write();
   }
 
+  // Number of live particles, the shaders ignore the rest of the particle buffer.
+  setParticleCount(particleCount) {
+    this.particleCount = particleCount;
+    this._write();
+  }
+
   _buffer(device) {
     const globalsBufferSize =
       2 * 4 + // gravity_step: vec2i
@@ -49,7 +56,8 @@ export default class GlobalsBuffer{
       4 +     // scale: f32
       4 +     // inv_scale: f32
       4 +     // inv_ref_speed_sq: f32
-      12      // padding to a multiple of 16
+      4 +     // particle_count: u32
+      8       // padding to a multiple of 16
       ;
     return device.createBuffer({
       label: 'globals buffer',
@@ -71,6 +79,7 @@ export default class GlobalsBuffer{
     floats[6] = this.scale;
     floats[7] = 1 / this.scale;
     floats[8] = this.invRefSpeedSq;
+    uints[9] = this.particleCount;
 
     // Queued writes are ordered after work already submitted, so a running simulation picks it up next step.
     this.device.queue.writeBuffer(this.buffer, 0, data);
@@ -84,6 +93,7 @@ export default class GlobalsBuffer{
     max (fixed): ${this.max}
     fraction bits: ${this.shift} (scale ${this.scale})
     stepsPerSecond: ${this.stepsPerSecond}
+    particles: ${this.particleCount}
     grid-size: ${this.size}`);
   }
 }

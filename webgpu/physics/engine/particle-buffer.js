@@ -2,15 +2,18 @@
 // Layout must match PARTICLE_STRUCT in shader-structs.js.
 // The initial layouts below are built in world units (diameters) and converted once in _toFixed().
 export default class ParticleBuffer {
+  // particleCount is the number of particles to start with, capacity the number the buffers have room for.
   // min/max are the allowed particle centre bounds, in world units.
-  constructor(device, particleCount, shift, min, max) {
+  constructor(device, particleCount, capacity, shift, min, max) {
     this.device = device;
     this.scale = 2 ** shift;
-    this.particleCount = particleCount;
+    this.initialCount = particleCount;
+    this.particleCount = particleCount; // live particles, grows with append()
+    this.capacity = capacity;
     this.min = min;
     this.max = max;
-    this._gpuBuffer = this._buffer(device, particleCount, min, max);
-    this._gpuColorBuffer = this._colorBuffer(device, particleCount)
+    this._gpuBuffer = this._buffer(device, particleCount, capacity, min, max);
+    this._gpuColorBuffer = this._colorBuffer(device, capacity)
   }
 
   gpuBuffer() {
@@ -18,7 +21,7 @@ export default class ParticleBuffer {
   }
 
   buildDebugBuffer(pass) {
-    return new ParticleDebugBuffer(this.device, this._gpuBuffer.size, this.scale, pass);
+    return new ParticleDebugBuffer(this.device, this._gpuBuffer.size, this.scale, pass, () => this.particleCount);
   }
 
   _colorBuffer(device, particleCount) {
@@ -54,15 +57,23 @@ export default class ParticleBuffer {
     return Int32Array.from(world, v => Math.round(v * this.scale));
   }
 
-  // Scatter the particles over the box again, at rest.
+  // Add particles after the live ones. worldData is flat [x, y, prev_x, prev_y] in world units
+  // and has to fit in the remaining capacity.
+  append(worldData) {
+    this.device.queue.writeBuffer(this._gpuBuffer, this.particleCount * 16, this._toFixed(worldData));
+    this.particleCount += worldData.length / 4;
+  }
+
+  // Back to the initial number of particles, scattered over the box at rest.
   randomize() {
+    this.particleCount = this.initialCount;
     const particleData = this._randomParticles(this.particleCount, this.min, this.max);
     this.device.queue.writeBuffer(this._gpuBuffer, 0, this._toFixed(particleData));
   }
 
-  _buffer(device, particleCount, min, max) {
+  _buffer(device, particleCount, capacity, min, max) {
     // Create particle buffer (shared between compute & render)
-    const bufferSize = particleCount * 4 * 2 * 2; // 4 i32 for x,y, current pos and previous pos
+    const bufferSize = capacity * 4 * 2 * 2; // 4 i32 for x,y, current pos and previous pos
     const particleBuffer = device.createBuffer({
       label: 'particle buffer',
       size: bufferSize,
@@ -174,7 +185,9 @@ export default class ParticleBuffer {
 }
 
 class ParticleDebugBuffer {
-  constructor(device, size, scale, pass) {
+  // liveCount returns the number of particles to log, the rest of the buffer is unused.
+  constructor(device, size, scale, pass, liveCount) {
+    this.liveCount = liveCount;
     this.scale = scale;
     this._gpuBuffer = this._createGpuBuffer(device, size, pass);
   }
@@ -194,10 +207,11 @@ class ParticleDebugBuffer {
 
   async debugLog(pass) {
     console.log(`### logging particles from ${pass} ###`)
+    const length = this.liveCount() * 4;
     await this._gpuBuffer.mapAsync(GPUMapMode.READ);
     const debugParticle = new Int32Array(this._gpuBuffer.getMappedRange().slice()); //copy data
     this._gpuBuffer.unmap(); // give control back to gpu
-    for (let i = 0; i < debugParticle.length; i = i + 4) {
+    for (let i = 0; i < length; i = i + 4) {
       const x = debugParticle[i];
       const y = debugParticle[i + 1];
       const px = debugParticle[i + 2]; //previous x

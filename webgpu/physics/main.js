@@ -28,7 +28,7 @@ async function main() {
   
   const engine = new Engine(device, presentationFormat, PARTICLE_COUNT, SIZE);
   engine.debug(false);
-  const controls = new Controls(engine, fps);
+  const controls = new Controls(engine, fps, context.canvas);
   controls.addControlsToPage();
   
   async function renderLoop(timestamp) {

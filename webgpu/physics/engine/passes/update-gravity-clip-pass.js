@@ -9,7 +9,7 @@ const shader = /* wgsl */`
 
   @compute @workgroup_size(64)
   fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if(id.x >= arrayLength(&particles)){return;}
+    if(id.x >= globals.particle_count){return;}
     let i = id.x;
         
     var p = particles[i];
@@ -47,7 +47,7 @@ export default class GravityPass {
     pass.dispatchWorkgroups(this.workgroupCount);
     pass.end();
     
-    if(this.debug){
+    if(this._debug){
       commandEncoder.copyBufferToBuffer(this.particleBuffer.gpuBuffer(), 0, this.particleDebugBuffer.gpuBuffer(), 0, this.particleDebugBuffer.gpuBuffer().size);
     }
   }

@@ -44,6 +44,7 @@ webgpu/
       fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
       shader-structs.js   WGSL GlobalVars + Particle structs, shared by every shader
       globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale)
+      faucet.js           Emits new particles from a clicked point, per physics step
       particle-buffer.js  Particle storage buffer + initial layouts + debug readback
       passes/
         update-gravity-clip-pass.js  Verlet integrate + gravity + clamp to box
@@ -64,7 +65,10 @@ The demos outside `webgpu/physics/` are historical stepping stones. Don't modify
     gravity/integrate/clip → `solverIterations` × (grid sort → collision), then submits.
   - Changing steps/s rewrites the gravity step in the uniform buffer (`gravity * dt²`); moving
     particles change speed with it, because Verlet velocity is per step. `reset()` scatters the
-    particles randomly again and sets the step count to 0.
+    particles randomly again and sets the step count to 0. It also removes the faucets and their particles.
+  - Faucets (`faucet.js`) append particles at the start of a step with `writeBuffer`. The particle
+    buffer is allocated for `engine.maxParticles` (about `SIZE²`); shaders must check
+    `globals.particle_count`, not `arrayLength(&particles)`, to skip the unused part.
   - The *render loop* runs on `requestAnimationFrame` and only runs the render pass.
 - **Particle layout**: `[x, y, prev_x, prev_y]` per particle (16 bytes), as **fixed-point `i32`**.
   Velocity is implicit (`position - prev_position`). That's the Verlet approach.

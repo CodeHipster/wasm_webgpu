@@ -110,9 +110,13 @@ So it is easy for the control visuals to update when state changes in the engine
 - size
 - pixels
 - stiffness
+  - now hardcoded in collision-pass.js: the second 0.5 in `(1 - distance) / distance * 0.5 * 0.5` (the first 0.5 is each particle's half of the overlap)
+  - move it to a stiffness f32 in GlobalVars (shader-structs.js + globals-buffer.js, mind the 16-byte alignment), so it can change while running
+  - add an input to debug-controls.js, default 50%. Above ~50% deep piles can explode, so show a warning there
+  - tune it together with the solver iterations, using the stability stats (see "monitor engine stability")
 - ips - DONE (steps/s input, plus solver iterations and a reset button)
 - fps
-- pixel faucet on click/touch
+- pixel faucet on click/touch - DONE (click the canvas, particles/s input, default 5000)
 
 ### add mobile accelerometer input for gravity
 
@@ -125,6 +129,33 @@ Not sure how we can do this, but we should be able to detect if the gpu command 
 
 
 ### build it completely in ints
+
+### monitor engine stability
+Separate stats-pass.js that only runs when monitoring is on, about twice a second, so the collision pass stays fast.
+- overlap depth (1 - distance), 99th percentile and max: solver can't hold the pile
+- max speed in diameters per step: risk of particles passing through each other above ~0.25
+- mean speed: jitter. A steady rise in a settled pile is the early sign of an explosion
+- max particles per cell: above 30, grid-sort-pass.js silently drops particles from collision
+
+Implementation:
+- histograms with atomicAdd (percentiles, no u32 sum overflow), atomicMax for the maximums
+  - atomics are needed: plain writes to shared buckets lose counts. Cheap here, because it runs ~2x per second instead of every solver iteration
+- read back async, never wait on it in the physics loop. Show next to the fps counter, with a warning colour
+- calibrate the limits against a stable run and an exploding run
+- use it to find the fewest solver iterations that keep the 99th percentile overlap low (~10%)
+
+### only count collisions in debug mode
+Every colliding particle does an atomicAdd on the same collision_count, but the value is only read by debugLog().
+In a packed pile that is nearly every particle, so it may cause contention.
+- compile the counter into the collision shader only when debug is on
+- compare steps/s before and after
+
+### improve memory locality by reordering particles
+Collision reads neighbours with particles[grid[...]]. Particles close together in the box can be far apart in the buffer, so this probably causes many cache misses.
+- periodically reorder the particle buffer by grid cell (not needed every step, particles move slowly between cells)
+- also evens out the work: neighbouring threads get similarly crowded cells, so less waiting on the slowest one
+- can't be done in place, needs a second particle buffer
+- compare steps/s before and after, including the cost of the reorder itself
 
 ### profile gpu
 
