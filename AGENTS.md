@@ -6,14 +6,15 @@ Guidance for AI agents (and humans) working in this repository.
 
 Run a **Verlet-integration particle physics simulation in the browser**, at massive scale.
 
-- Original goal (see `readme.md`): 100,000 particles at 30 fps.
+- Original goal: 100,000 particles at 30 fps.
 - That goal has been exceeded: the original integer-based WebGPU engine reached
   **400,000 particles at 60 fps** (commit `e0a372b`, "v1 is a wrap"). `main` has since moved to
   an int/float hybrid engine.
 - The project started with WASM (physics) + WebGL (rendering) experiments, but the
   active direction is now **WebGPU for everything**: compute shaders for the physics and a
   render pipeline for drawing, all on the GPU, with no CPU round-trips in the hot loop.
-- Next ambitions (from `webgpu/physics/todo.md`): more runtime controls (size, particle
+  Those early demos are removed, but still in the git history (last present in `85241b1`).
+- Next ambitions (from `todo.md`): more runtime controls (size, particle
   count, stiffness, fps), engine stability monitoring, better memory locality by reordering
   particles, mobile accelerometer gravity, refresh-rate detection, and GPU profiling.
 
@@ -23,39 +24,26 @@ Performance and correctness of the physics both matter more than code abstractio
 ## Repository layout
 
 ```
-readme.md                 Project goal and original roadmap
-wasm-demo/                Rust -> WebAssembly proof of concept (wasm-bindgen, no bundler)
-  src/lib.rs              Rust source
-  www/                    Static page + prebuilt demo.js / demo_bg.wasm glue
-webgl-demo/               WebGL proof of concept: render many points
-webgpu/
-  readme.md               WGSL tooling + how to serve
-  triangle/               Hello-world WebGPU render
-  compute-shader/         Hello-world WebGPU compute
-  particles/              First particle experiment (compute + render, fps counter)
-  physics/                *** The main project: the Verlet physics engine ***
-    index.html            Entry page (loads main.js as an ES module)
-    main.js               Config (SIZE, PARTICLE_COUNT; ?size= / ?particles= URL overrides), wiring, render loop
-    canvas.js / device.js Canvas and GPUDevice setup (device requests the adapter's max buffer limits)
-    debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, reset
-    fps.js                FPS tracker
-    todo.md               Design notes, done items, and the roadmap. Read this first
-    decisions.md          Decision log: design choices and the reasons behind them
-    engine/
-      engine.js           Orchestrates the passes; physics loop vs. render loop
-      fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
-      shader-structs.js   WGSL GlobalVars + Particle structs, shared by every shader
-      globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale)
-      faucet.js           Emits new particles from a clicked point, per physics step
-      particle-buffer.js  Particle storage buffer + initial layouts + debug readback
-      passes/
-        update-gravity-clip-pass.js  Verlet integrate + gravity + clamp to box
-        grid-sort-pass.js            Bucket particle indices into a spatial grid
-        collision-pass.js            Resolve collisions against the 3x3 neighbouring cells
-        render-pass.js               Draw particles as points, coloured by velocity
+index.html            Entry page (loads main.js as an ES module)
+main.js               Config (SIZE, PARTICLE_COUNT; ?size= / ?particles= URL overrides), wiring, render loop
+canvas.js / device.js Canvas and GPUDevice setup (device requests the adapter's max buffer limits)
+debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, reset
+fps.js                FPS tracker
+todo.md               Design notes, done items, and the roadmap. Read this first
+decisions.md          Decision log: design choices and the reasons behind them
+engine/
+  engine.js           Orchestrates the passes; physics loop vs. render loop
+  fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
+  shader-structs.js   WGSL GlobalVars + Particle structs, shared by every shader
+  globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale)
+  faucet.js           Emits new particles from a clicked point, per physics step
+  particle-buffer.js  Particle storage buffer + initial layouts + debug readback
+  passes/
+    update-gravity-clip-pass.js  Verlet integrate + gravity + clamp to box
+    grid-sort-pass.js            Bucket particle indices into a spatial grid
+    collision-pass.js            Resolve collisions against the 3x3 neighbouring cells
+    render-pass.js               Draw particles as points, coloured by velocity
 ```
-
-The demos outside `webgpu/physics/` are historical stepping stones. Don't modify them unless asked.
 
 ## How the physics engine works
 
@@ -117,7 +105,8 @@ The demos outside `webgpu/physics/` are historical stepping stones. Don't modify
     buffer would make the step fully deterministic if that's ever needed.
   - The `collisions` debug count counts each pair twice (once from each side).
   - `todo.md` bug: grid size < 20 makes particles fall up (not rechecked on the hybrid engine).
-- `reorganisation`: branched off `main` at `8893ec8`.
+- `reorganisation`: merged into `main`. Removed the demos and moved the engine from
+  `webgpu/physics/` to the root. Older branches, tags and commits still have the old layout.
 
 Older engines, kept for reference and already contained in `main`'s history:
 
@@ -135,24 +124,22 @@ still mention the older integer scheme.
 
 ## Running
 
-There's no build step for the WebGPU code. It's plain ES modules served statically.
+There's no build step. It's plain ES modules served statically.
 
 ```sh
 cargo install miniserve            # once
-cd webgpu/physics
-miniserve . --index "index.html" -p 8080
+miniserve . --index "index.html" -p 8080 --header "Cache-Control: no-store"   # from the repository root
 # open http://localhost:8080 in a WebGPU-capable browser (recent Chrome/Edge, Safari 26+)
 ```
 
-WASM demo: `cd wasm-demo && wasm-pack build --release --target web`, then copy
-`pkg/demo.js` and `pkg/demo_bg.wasm` into `www/` and serve `www/`.
-
-Recommended editor tooling (from `webgpu/readme.md`): the VS Code WGSL extensions for
-highlighting `/*wgsl*/` literals, and `cargo install cargo-wgsl` for validation.
+Recommended editor tooling: `cargo install cargo-wgsl` for validation, and these VS Code extensions
+for highlighting WGSL and `/*wgsl*/` literals:
+- https://marketplace.visualstudio.com/items?itemName=PolyMeilex.wgsl
+- https://marketplace.visualstudio.com/items?itemName=ggsimm.wgsl-literal
 
 ## Conventions for agents
 
-- There's no test suite or linter for the WebGPU code. Verify changes by running the page and
+- There's no test suite or linter. Verify changes by running the page and
   checking the browser console for WGSL compile and validation errors. Use debug mode and
   single-stepping to check physics behaviour.
 - Keep each GPU pass in its own file under `engine/passes/`, following the existing shape:
@@ -162,6 +149,6 @@ highlighting `/*wgsl*/` literals, and `cargo install cargo-wgsl` for validation.
   (65,535 per dimension, at workgroup size 64), and uniform alignment.
 - Avoid CPU readbacks in the non-debug path.
 - Keep `todo.md` up to date. Mark items `- DONE` when they're completed, in the existing style.
-- Record design decisions, with the reasons, in `webgpu/physics/decisions.md`.
+- Record design decisions, with the reasons, in `decisions.md`.
 - Commit messages are short and lowercase-ish; `WIP ...` is fine for in-progress work on a
   feature branch.

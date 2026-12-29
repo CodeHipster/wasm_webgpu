@@ -84,7 +84,8 @@ Extra: Take velocity into account when particles collide. So that when we have a
 
 ### add colors to pixels based on velocity - DONE
 
-### deploy online - DONE
+### deploy online
+Was deployed before, but has to be done again when we are finished. The page moved from webgpu/physics/ to the root.
 
 ### build it completely in floats
 - change buffers to floats, except particle displacement which is used in collision detection.
@@ -102,6 +103,16 @@ Extra: Take velocity into account when particles collide. So that when we have a
   - collision subtracts in ints, converts the small diff to f32, rounds the push back to fixed point
 - SIZE can be any power of two (?size= in the url). The device asks for the adapter's max buffer size, so 2048 (tested) and 4096 (untested) fit the grid.
 - same throughput as the float engine, precision is the same everywhere in the box
+
+### only add particles with faucets
+Stop filling the box with random particles. The box starts empty and faucets are the only way to add particles.
+Reason: a faucet is more fun, and more stable for the engine, because less potential energy is introduced at one time.
+- remove the random start and the other initial layouts from particle-buffer.js (_singleParticle and _particleCollision are handy for debugging, decide if we keep those)
+- remove PARTICLE_COUNT and ?particles= from main.js, and make sure the engine works with 0 particles
+- reset empties the box, rename the "Reset (randomize)" button. Decide if it also removes the faucets, like it does now
+- show a hint to click the canvas, otherwise the page starts as an empty black box
+- performance tests need a full box: at the default 5000 particles/s, one faucet takes over 3 minutes to add 1M particles. Use a higher rate or several faucets
+- add it to decisions.md when done
 
 ### use observable controls for the engine
 So it is easy for the control visuals to update when state changes in the engine.
@@ -186,6 +197,12 @@ Collision reads neighbours with particles[grid[...]]. Particles close together i
 - also evens out the work: neighbouring threads get similarly crowded cells, so less waiting on the slowest one
 - can't be done in place, needs a second particle buffer
 - compare steps/s before and after, including the cost of the reorder itself
+
+### maybe migrate the javascript to WASM
+As a learning opportunity, not for performance: the physics and rendering already run on the GPU, the javascript only sets things up and submits the work.
+- the shaders stay WGSL
+- e.g. Rust with wasm-bindgen, the old wasm-demo is still in the git history (85241b1)
+- adds a build step and dependencies, which goes against decision 11 in decisions.md. Update that decision if we do this
 
 ### profile gpu
 
