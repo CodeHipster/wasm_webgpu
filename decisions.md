@@ -98,7 +98,8 @@ one pass only reaches the direct neighbors, which isn't enough to hold up a deep
 
 ## 7. Every particle has a slightly different wall
 
-**Decision:** the wall is up to 15/256 of a diameter further inwards, depending on the particle's index.
+**Decision:** the wall is up to 1/16 of a diameter further inwards, depending on the particle's index.
+Decision 14 describes how the offset is divided over x and y.
 
 **Why:** with one exact wall, all particles against it get exactly the same x (or y). They then only
 push each other along the wall and stack into a perfectly straight column. Integer positions are
@@ -207,3 +208,35 @@ It can be turned off. It may cost at most 0.5% of the physics throughput.
 - The cost is relative to the physics: 0.3 - 0.4% at the defaults with 800,000 particles on an M3 Max, but
   0.7 - 0.8% with 1 solver iteration. Fewer steps per second also make it relatively more expensive.
 - Speeds are per step, so they change with the steps per second.
+
+## 14. The wall offset for y is the inverse of the one for x
+
+**Decision:** a particle with a small wall offset for x gets a large one for y, and the other way around. The offset
+can be any fixed-point value within 1/16 of a diameter: 65,536 values at `SIZE = 1024`, half of that each time `SIZE`
+doubles. It used to be the same for x and y, with 16 values.
+
+**Why:** particles stacked up in the bottom corners, up to 218 in one grid cell.
+- A particle pushed into a corner is clamped on both axes. With 16 offsets, the same for x and y, there were only 16
+  points to end up on. Offset 0 was the deepest on both axes, so its particles pushed the others out of the corner.
+- Particles at exactly the same position never push each other, because there is no direction to push in. So they never
+  left that point, and more kept arriving.
+- With the inverse, no point is the deepest on both axes. One particle always has room to move sideways, and the other
+  to move up.
+- With more values, particles rarely share a point in the first place.
+
+**Alternatives:**
+- Pushing particles at the same position apart in a direction based on their indices. This also works, but it adds a
+  check to the busiest loop, and only breaks up stacks after they form.
+- Different offsets for x and y with 16 values each. Particles still ended up on the deepest point, only slower.
+
+**Measured** at `SIZE = 1024` with one faucet at 34,000 particles/s aimed at a bottom corner, up to 1 million particles:
+
+| | same offset | inverse offset |
+|---|---|---|
+| Max particles per cell, at the end | 206 - 218 | 6 - 7 |
+| Particles at exactly the same position | 366 - 405 | 0 |
+
+**Consequences:**
+- No measurable cost: 99.7% of the previous steps/s, with a margin of 0.8%. The offset is calculated from the index, so
+  it takes no memory.
+- Two particles at exactly the same position still never separate. That is now rare, but not impossible.

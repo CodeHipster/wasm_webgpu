@@ -8,11 +8,18 @@ simulation explodes when pressure gets high (deep piles) - DONE
   - one solver iteration per step can't hold up a deep pile; now several grid-sort + collision iterations per step (default 2, see decisions.md)
   - clamp to the box after collision too, so grid lookups stay in bounds
 
-particles stack up in a single grid cell
+particles stack up in a single grid cell - DONE
   - seen at size 1024, 200 steps/s, 2 iterations, one faucet at 20.000 particles/s: in some runs a cell reaches 100-200 particles
   - not in every run, and also on the engine from before the stability monitoring
-  - probably: above 30 per cell the rest is dropped from collision, so nothing pushes the stack apart. Particles at exactly
-    the same position also never push each other (sq_diff == 0 in collision-pass.js)
+  - only in the bottom corners. The wall offset was the same for x and y, so all particles with offset 0 were clamped to
+    exactly the same point, and particles at the same position never push each other (sq_diff == 0 in collision-pass.js)
+  - above 30 per cell the rest is dropped from collision, which makes the stack grow faster. It isn't the cause
+  - fixed with an inverse wall offset for x and y, and more offset values, see decisions.md
+
+particles move too fast in heavy pours
+  - seen at size 1024, 200 steps/s, 2 iterations, one faucet at 34.000 particles/s pouring straight down: max speed is about
+    4 diameters per step, the limit is 1
+  - same with and without the wall offset fix, so not related to the stacks in the corners
 
 ## Goal
 verlet integration between particles and the bounding box
