@@ -176,3 +176,34 @@ offset, but always leave the faucet at least 1 diameter apart.
   faucet to about 34,000 particles per second at `SIZE = 1024`.
 - Filling the box for a performance test takes time.
 - A faucet doesn't notice particles that are already in front of it, so a blocked faucet still causes overlap.
+
+## 13. Stability is measured in a separate pass, twice per simulated second
+
+**Decision:** `stats-pass.js` measures overlap, speed and particles per cell every `stepsPerSecond / 2` steps.
+It can be turned off. It may cost at most 0.5% of the physics throughput.
+
+**Why:**
+- A separate pass keeps the collision pass free of measuring code. A second version of the collision pass with
+  the measurements built in would be cheaper, but is more error-prone to maintain. The grid lookups are shared
+  (`GRID_FNS` in `shader-structs.js`).
+- Counting steps instead of time keeps the samples consistent when the engine slows down.
+- Missing the start of an explosion is fine, its effects are still visible in later samples.
+- It reuses the grid of the last solver iteration. Sorting again would add to the cost, and only shallow
+  overlaps can be missed: a neighbor has to be pushed further than the overlap to leave the searched cells.
+- Only particles that touch another one count for overlap and speed. Otherwise a faucet's falling particles
+  hide what happens in the pile.
+
+**Warning limits**, chosen between the two scenarios in `scenarios.js` (the values while pouring and settling):
+
+| | stable | exploding | limit |
+|---|---|---|---|
+| Overlap, 99th percentile | up to 13% | 100% | 25% |
+| Overlap, max | up to 30% | 100% | 50% |
+| Median speed (diameters per step) | up to 0.14 | 0.4 - 0.74 | 0.3 |
+| Max speed (diameters per step) | up to 0.5 | 8 - 10 | 1 |
+| Max particles per cell | 4 | 150 - 3500 | 8 |
+
+**Consequences:**
+- The cost is relative to the physics: 0.3 - 0.4% at the defaults with 800,000 particles on an M3 Max, but
+  0.7 - 0.8% with 1 solver iteration. Fewer steps per second also make it relatively more expensive.
+- Speeds are per step, so they change with the steps per second.

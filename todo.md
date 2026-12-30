@@ -8,6 +8,12 @@ simulation explodes when pressure gets high (deep piles) - DONE
   - one solver iteration per step can't hold up a deep pile; now several grid-sort + collision iterations per step (default 2, see decisions.md)
   - clamp to the box after collision too, so grid lookups stay in bounds
 
+particles stack up in a single grid cell
+  - seen at size 1024, 200 steps/s, 2 iterations, one faucet at 20.000 particles/s: in some runs a cell reaches 100-200 particles
+  - not in every run, and also on the engine from before the stability monitoring
+  - probably: above 30 per cell the rest is dropped from collision, so nothing pushes the stack apart. Particles at exactly
+    the same position also never push each other (sq_diff == 0 in collision-pass.js)
+
 ## Goal
 verlet integration between particles and the bounding box
 
@@ -153,31 +159,26 @@ Performance:
 Sadly we can't get the refreshrate from the browser. So we will have to run a second refresh cycle to get the value.
 Maybe round off to nearest standard. 60/90/120/144 etc
 
-### log performance of the gpu
-Not sure how we can do this, but we should be able to detect if the gpu command queue is filling up, or if it is coping
+### monitor engine stability - DONE
+Separate stats-pass.js, twice per simulated second, with a button to turn it off. See decisions.md.
+- measured on particles that touch another one, falling particles say nothing about the pile:
+  - overlap depth of the deepest contact, 99th percentile and max: solver can't hold the pile
+  - median speed: jitter
+  - max speed in diameters per step: risk of particles passing through each other
+- max particles per cell: above 30, grid-sort-pass.js drops particles from collision
+- shown below the gpu backlog, red above the limits in debug-controls.js
+- repeatable test runs: ?scenario=stable and ?scenario=exploding (scenarios.js), samples are logged to the console
 
-
-### build it completely in ints
-
-### monitor engine stability
-Separate stats-pass.js that only runs when monitoring is on, about twice a second, so the collision pass stays fast.
-- overlap depth (1 - distance), 99th percentile and max: solver can't hold the pile
-- max speed in diameters per step: risk of particles passing through each other above ~0.25
-- mean speed: jitter. A steady rise in a settled pile is the early sign of an explosion
-- max particles per cell: above 30, grid-sort-pass.js silently drops particles from collision
-
-Implementation:
-- histograms with atomicAdd (percentiles, no u32 sum overflow), atomicMax for the maximums
-  - atomics are needed: plain writes to shared buckets lose counts. Cheap here, because it runs ~2x per second instead of every solver iteration
-- read back async, never wait on it in the physics loop. Show next to the fps counter, with a warning colour
-- calibrate the limits against a stable run and an exploding run
-- use it to find the fewest solver iterations that keep the 99th percentile overlap low (~10%)
+Left to do:
+- costs 0.3-0.4% at the defaults, but 0.7-0.8% with 1 solver iteration (800k particles, M3 Max). The limit is 0.5%
+- use it to find the fewest solver iterations that keep the 99th percentile overlap low.
+  At size 1024 stay below ~1.2M particles: above that the box is too full to avoid overlap
 
 ### optimize the number of slots per grid cell
 Now 30, a starting value. Without overlap at most 4 particles fit in a cell, so most of the grid buffer is empty.
 - needs headroom for overlap: compressed piles, and faucets that pour into existing particles
 - 16 slots would halve the grid buffer. Check the max particles per cell first, see "monitor engine stability"
-- 30 is hardcoded in engine.js, grid-sort-pass.js (shader and debug log) and collision-pass.js. Move it to one place
+- 30 is defined in one place: MAX_PARTICLES_PER_CELL in shader-structs.js - DONE
 - alternative: a compact sorted list without empty slots, at the cost of extra passes
 
 ### only count collisions in debug mode

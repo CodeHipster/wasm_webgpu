@@ -3,9 +3,14 @@ import ParticleBuffer from "./particle-buffer.js";
 import CollisionPass from "./passes/collision-pass.js";
 import UpdateGravityClipPass from "./passes/update-gravity-clip-pass.js";
 import GridSortPass from "./passes/grid-sort-pass.js";
+import StatsPass from "./passes/stats-pass.js";
 import RenderPass from "./passes/render-pass.js";
 import Faucet from "./faucet.js";
 import { fractionBits } from "./fixed-point.js";
+import { MAX_PARTICLES_PER_CELL } from "./shader-structs.js";
+
+// Physics steps that can be queued on the GPU at the same time.
+const MAX_QUEUED_STEPS = 8;
 
 export default class Engine {
 
@@ -13,12 +18,10 @@ export default class Engine {
     this.size = size
     this.device = device;
 
-    const particlesPerCell = 30;
-
     // Positions are stored as fixed-point i32 (world * 2^shift) and math is done in f32.
     // SIZE must be a power of two, so that shift is an integer: see fixed-point.js.
     this.shift = fractionBits(size);
-    this._checkGridFits(device, size, particlesPerCell);
+    this._checkGridFits(device, size);
 
     // The world is [0, size). Keeping positions non-negative makes (position >> shift)
     // equal to floor(), which keeps the grid lookups cheap and unbiased.
@@ -34,7 +37,7 @@ export default class Engine {
     this.solverIterations = 2;
 
     // Physics steps submitted to the GPU that haven't finished yet.
-    // _tick stops submitting above maxQueuedSteps, so this stays small; at the cap the GPU is the bottleneck.
+    // _tick stops submitting above MAX_QUEUED_STEPS, so this stays small; at the cap the GPU is the bottleneck.
     this.stepsInFlight = 0;
     this.maxStepsInFlight = 0; // peak since the last resetMaxStepsInFlight()
 
@@ -67,11 +70,16 @@ export default class Engine {
     this.gravityPass = new UpdateGravityClipPass(device, globalsGpuBuffer, this.particleBuffer, workgroupCount);
     this.renderPass = new RenderPass(device, textureFormat, globalsGpuBuffer, particleGpuBuffer, colorBuffer, particleCount);
 
-    this.gridSortPass = new GridSortPass(device, globalsGpuBuffer, particleGpuBuffer, workgroupCount, size, particlesPerCell)
+    this.gridSortPass = new GridSortPass(device, globalsGpuBuffer, particleGpuBuffer, workgroupCount, size)
 
     const gridBuffer = this.gridSortPass.gridBuffer;
     const gridCountBuffer = this.gridSortPass.gridCountBuffer;
     this.collisionPass = new CollisionPass(device, globalsGpuBuffer, particleGpuBuffer, gridBuffer, gridCountBuffer, particleCount, workgroupCount);
+    this.statsPass = new StatsPass(device, globalsGpuBuffer, particleGpuBuffer, gridBuffer, gridCountBuffer, workgroupCount);
+    this.monitoring = true; // measure stability, see setMonitoring()
+    this.onStats = undefined; // called with every new stability sample
+    this.lastSample = undefined; // promise, resolves after onStats has handled the last sample
+    this.random = Math.random; // used by new faucets. Replace it with a seeded one for repeatable runs
   }
 
   // Live particles, all added by faucets.
@@ -90,6 +98,7 @@ export default class Engine {
     this.gravityPass.workgroupCount = workgroupCount;
     this.gridSortPass.workgroupCount = workgroupCount;
     this.collisionPass.workgroupCount = workgroupCount;
+    this.statsPass.workgroupCount = workgroupCount;
     this.renderPass.particleCount = this.particleCount;
   }
 
@@ -105,7 +114,7 @@ export default class Engine {
   }
 
   _faucet(x, y, dirX, dirY) {
-    return new Faucet(x, y, dirX, dirY, this.particleBuffer.min, this.particleBuffer.max);
+    return new Faucet(x, y, dirX, dirY, this.particleBuffer.min, this.particleBuffer.max, this.random);
   }
 
   removeFaucets() {
@@ -129,9 +138,9 @@ export default class Engine {
     if (this.particleCount !== before) this._syncParticleCount();
   }
 
-  // The grid holds particlesPerCell u32 indices for each of the SIZE² cells.
-  _checkGridFits(device, size, particlesPerCell) {
-    const gridBytes = 4 * size * size * particlesPerCell;
+  // The grid holds MAX_PARTICLES_PER_CELL u32 indices for each of the SIZE² cells.
+  _checkGridFits(device, size) {
+    const gridBytes = 4 * size * size * MAX_PARTICLES_PER_CELL;
     const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
     if (gridBytes > limit) {
       throw new Error(`SIZE ${size} needs a ${gridBytes} byte grid buffer, the device allows ${limit}`);
@@ -169,10 +178,29 @@ export default class Engine {
     this.solverIterations = iterations;
   }
 
+  // Turn the stability measurements on or off.
+  setMonitoring(on) {
+    this.monitoring = on;
+    this.statsPass.clear();
+  }
+
+  // The latest stability sample (see parse() in stats-pass.js), undefined when there is none.
+  get stats() {
+    return this.statsPass.latest;
+  }
+
+  // Twice per simulated second. Counted in steps, so a slow GPU doesn't change how often it samples.
+  _sampleDue() {
+    const interval = Math.max(1, Math.round(this.stepsPerSecond / 2));
+    return this.monitoring && this.particleCount > 0 && this.step % interval === 0 && !this.statsPass.pending;
+  }
+
   // Back to an empty box: remove the faucets and all particles, and restart the step count.
   reset() {
+    this._stepRun = undefined; // cancel stepTo
     this.removeFaucets();
     this.particleBuffer.clear();
+    this.statsPass.clear();
     this._syncParticleCount();
     this.step = 0;
     this._restart();
@@ -186,6 +214,7 @@ export default class Engine {
   }
 
   start() {
+    this._stepRun = undefined; // cancel stepTo
     this.debug(false)
     // Browsers clamp setInterval to ~4ms, so one step per tick can't reach more than ~250 steps/s.
     // Instead tick at most every 4ms and run however many steps are due by now.
@@ -198,11 +227,10 @@ export default class Engine {
   _tick = () => {
     const due = Math.floor((performance.now() - this._loopStart) * this.targetStepsPerSecond() / 1000);
     const owed = due - this._loopSteps;
-    // Don't queue more work than the GPU is getting through: keep at most maxQueuedSteps in flight.
+    // Don't queue more work than the GPU is getting through: keep at most MAX_QUEUED_STEPS in flight.
     // Steps that don't fit are dropped, not caught up later, so a slow GPU means slow motion
     // (the red physics indicator) instead of an ever-growing backlog and a frozen render loop.
-    const maxQueuedSteps = 8;
-    const steps = Math.max(0, Math.min(owed, maxQueuedSteps - this.stepsInFlight));
+    const steps = Math.max(0, Math.min(owed, MAX_QUEUED_STEPS - this.stepsInFlight));
     this._loopSteps += owed - steps; // drop the debt that doesn't fit
     for (let i = 0; i < steps; i++) {
       this.physicsLoop();
@@ -216,22 +244,29 @@ export default class Engine {
   }
 
   singleStep() {
-    if (!this.physicsInterval) { // if not running
+    if (!this.physicsInterval && !this._stepRun) { // if not running
       this.physicsLoop();
     }
   }
 
-  stepTo(target){
-    if (!this.physicsInterval && target > this.step) { // if not running
-      // disable debug while quickstepping
-      const prevDebug = this._debug
-      this.debug(false)
-      const steps = target - this.step;
-      for (let i = 0; i < steps; i++) {
+  // Run to a step as fast as the GPU allows. Resolves when it is there, or when start() or reset() cancels it.
+  async stepTo(target) {
+    if (this.physicsInterval || this._stepRun || target <= this.step) return;
+    const run = this._stepRun = {};
+    // disable debug while quickstepping
+    const prevDebug = this._debug
+    this.debug(false)
+    while (this._stepRun === run && this.step < target) {
+      if (this.stepsInFlight >= MAX_QUEUED_STEPS) {
+        // Don't queue everything at once: rendering would freeze, and stability samples would be skipped
+        // because the previous one can't be read yet.
+        await this.device.queue.onSubmittedWorkDone();
+      } else {
         this.physicsLoop();
       }
-      this.debug(prevDebug)
     }
+    if (this._stepRun === run) this._stepRun = undefined;
+    if (!this.physicsInterval) this.debug(prevDebug)
   }
 
   // Separate physics loop from rendering, so they can run independently.
@@ -253,7 +288,13 @@ export default class Engine {
       this.collisionPass.pass(commandEncoder);
     }
 
+    const sample = this._sampleDue();
+    if (sample) this.statsPass.pass(commandEncoder);
+
     this.device.queue.submit([commandEncoder.finish()]);
+
+    // Not awaited, the physics never waits for the result.
+    if (sample) this.lastSample = this.statsPass.read(this.step).then(stats => { if (stats) this.onStats?.(stats); });
 
     this.stepsInFlight++;
     this.maxStepsInFlight = Math.max(this.maxStepsInFlight, this.stepsInFlight);

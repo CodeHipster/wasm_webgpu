@@ -1,13 +1,6 @@
-import { GLOBALS_STRUCT, PARTICLE_STRUCT, CLAMP_TO_BOX_FN } from "../shader-structs.js";
+import { GLOBALS_STRUCT, PARTICLE_STRUCT, CLAMP_TO_BOX_FN, GRID_FNS } from "../shader-structs.js";
 
 const shader = /*wgsl*/`
-  const MAX_PARTICLES_PER_CELL: u32 = 30; // 1024 * 1024 * 30 * 4 bytes is close to the 128MiB max storage size, so SIZE <= 1024
-  const offsets = array<vec2<i32>, 9>(
-    vec2(-1, -1), vec2(0, -1), vec2(1, -1),  // Top neighbors
-    vec2(-1, 0), vec2(0, 0), vec2(1, 0),     // Left and Right
-    vec2(-1, 1), vec2(0, 1), vec2(1, 1)      // Bottom neighbors
-  );
-
   // Storage Buffers
   @group(0) @binding(0) var<storage, read_write> particles: array<Particle>; 
   @group(0) @binding(1) var<uniform> globals: GlobalVars;
@@ -18,23 +11,7 @@ const shader = /*wgsl*/`
   ${GLOBALS_STRUCT}
   ${PARTICLE_STRUCT}
   ${CLAMP_TO_BOX_FN}
-  // Get byte index of grid[0 -> SIZE] in the array
-  // The array is concatenated rows
-  // with each cell taking (x + y) * 30 bytes.
-  // pos is expected to be a position on the grid [0,SIZE]
-  fn arrayIndexOffset(array_index: u32) -> u32 {
-    return array_index * MAX_PARTICLES_PER_CELL; 
-  }
-
-  fn arrayIndex(grid_pos: vec2i) -> u32 {
-    return u32(grid_pos.x + (grid_pos.y * globals.size));
-  }
-
-  // Positions are non-negative fixed point, so the shift equals floor(position / scale).
-  fn positionOnGrid(pos: vec2i) -> vec2i {
-    return pos >> vec2u(globals.shift);
-  }
-
+  ${GRID_FNS}
   // Displacement for p1 caused by overlapping p2 (zero if they don't touch).
   // Each particle of a pair computes its own half, so the pair is pushed apart symmetrically.
   // Returned in world units (diameters).
@@ -75,11 +52,10 @@ const shader = /*wgsl*/`
       var hits: u32 = 0;
       for (var i: u32 = 0; i < 9; i = i + 1) {
         let cell = grid_position + offsets[i];
-        // A u32 cast turns -1 into a huge value, so one compare per axis checks both bounds.
-        if (u32(cell.x) >= u32(globals.size) || u32(cell.y) >= u32(globals.size)) { continue; }
+        if (!insideGrid(cell)) { continue; }
 
-        let count_index = arrayIndex(cell);
-        let flat_grid_index = arrayIndexOffset(count_index);
+        let count_index = cellIndex(cell);
+        let flat_grid_index = count_index * MAX_PARTICLES_PER_CELL;
         // The grid is not modified in this pass, so the atomic load is safe.
         let n_count = min(atomicLoad(&grid_count[count_index]), MAX_PARTICLES_PER_CELL);
 

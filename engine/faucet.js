@@ -16,7 +16,9 @@ export default class Faucet {
 
   // (x, y) is the centre of the flat side, (dirX, dirY) the direction of the stream (any length but 0).
   // min/max are the allowed particle centre bounds.
-  constructor(x, y, dirX, dirY, min, max) {
+  // random() returns [0, 1), like Math.random.
+  constructor(x, y, dirX, dirY, min, max, random = Math.random) {
+    this._random = random;
     const length = Math.hypot(dirX, dirY);
     this.x = x;
     this.y = y;
@@ -65,14 +67,14 @@ export default class Faucet {
     // Fill the columns in random order, otherwise the stream shows slanted lines.
     // The order stays the same every round, so the time between two particles in a column does too.
     if (this._order.length !== columns) {
-      this._order = shuffledRange(columns);
+      this._order = shuffledRange(columns, this._random);
       this._next = 0;
     }
 
     // Distance travelled per step. Capped so prev_position stays within i32 at very low step rates.
     const travel = Math.min(speed / stepsPerSecond, (this.max - this.min) / 2);
     const clamp = v => Math.min(Math.max(v, this.min), this.max);
-    const jitter = size => (Math.random() * 2 - 1) * size;
+    const jitter = size => (this._random() * 2 - 1) * size;
 
     const data = new Float64Array(count * 4);
     for (let i = 0; i < count; i++) {
@@ -93,10 +95,10 @@ export default class Faucet {
   }
 }
 
-function shuffledRange(length) {
+function shuffledRange(length, random) {
   const values = Array.from({ length }, (_, i) => i);
   for (let i = length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(random() * (i + 1));
     [values[i], values[j]] = [values[j], values[i]];
   }
   return values;

@@ -1,5 +1,14 @@
 import FaucetPlacer from "./faucet-placer.js";
 
+// Above these the pile is unstable. Based on the scenarios in scenarios.js, see decisions.md.
+const STABILITY_LIMITS = {
+  overlapP99: 0.25, // fraction of a diameter
+  overlapMax: 0.5,
+  speedMedian: 0.3, // diameters per step
+  speedMax: 1,
+  maxPerCell: 8,
+};
+
 export default class Controls {
 
   constructor(engine, fps, canvas) {
@@ -53,6 +62,26 @@ export default class Controls {
     this.gpuQueueDiv.textContent = `gpu backlog: ${this.peakStepsInFlight} steps`;
     // A peak of a few steps is normal; more means the GPU isn't keeping up with the submits.
     this.gpuQueueDiv.style.backgroundColor = this.peakStepsInFlight > 4 ? "#f88" : "white";
+
+    this._updateStability();
+  }
+
+  _updateStability() {
+    const { monitoring, stats } = this.engine;
+    this.monitoringButton.textContent = `stability monitoring: ${monitoring ? 'on' : 'off'}`;
+    const percent = v => `${Math.round(v * 100)}%`;
+    const lines = [
+      [this.overlapDiv, 'overlapP99', 'overlap p99', percent],
+      [this.overlapMaxDiv, 'overlapMax', 'overlap max', percent],
+      [this.jitterDiv, 'speedMedian', 'median speed', v => `${v.toFixed(4)} /step`],
+      [this.speedMaxDiv, 'speedMax', 'max speed', v => `${v.toFixed(2)} /step`],
+      [this.perCellDiv, 'maxPerCell', 'max per cell', v => v],
+    ];
+    for (const [div, key, label, format] of lines) {
+      div.style.display = monitoring ? '' : 'none';
+      div.textContent = `${label}: ${stats ? format(stats[key]) : '-'}`;
+      div.style.backgroundColor = stats && stats[key] > STABILITY_LIMITS[key] ? "#f88" : "white";
+    }
   }
 
   // A labelled number input. onChange gets the parsed integer, only when it's valid.
@@ -194,6 +223,15 @@ export default class Controls {
     this.physicsDiv = this._statDiv();
     this.gpuQueueDiv = this._statDiv();
 
+    // Only particles that touch another one count for overlap and speed.
+    this.overlapDiv = this._statDiv();
+    this.overlapMaxDiv = this._statDiv();
+    this.jitterDiv = this._statDiv();
+    this.speedMaxDiv = this._statDiv();
+    this.perCellDiv = this._statDiv();
+    this.monitoringButton = document.createElement('button');
+    this.monitoringButton.addEventListener("click", () => this.engine.setMonitoring(!this.engine.monitoring));
+
     // Read-only. Set the size with ?size= in the URL.
     const sizeDiv = this._statDiv();
     sizeDiv.textContent = `size: ${this.engine.size}`;
@@ -204,6 +242,12 @@ export default class Controls {
     container.appendChild(this.fpsDiv);
     container.appendChild(this.physicsDiv);
     container.appendChild(this.gpuQueueDiv);
+    container.appendChild(this.overlapDiv);
+    container.appendChild(this.overlapMaxDiv);
+    container.appendChild(this.jitterDiv);
+    container.appendChild(this.speedMaxDiv);
+    container.appendChild(this.perCellDiv);
+    container.appendChild(this.monitoringButton);
     container.appendChild(this.stepCountDiv);
     container.appendChild(this.ips);
     container.appendChild(slider);

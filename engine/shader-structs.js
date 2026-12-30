@@ -39,3 +39,33 @@ export const CLAMP_TO_BOX_FN = /*wgsl*/`
     return clamp(pos, vec2i(globals.min + inset), vec2i(globals.max - inset));
   }
 `;
+
+// Slots per grid cell. 1024 * 1024 * 30 * 4 bytes is close to the default 128 MiB storage buffer limit.
+export const MAX_PARTICLES_PER_CELL = 30;
+
+// Grid lookups, shared by every pass that uses the grid. Needs a module-scope `globals: GlobalVars`.
+// The grid is an array of rows. Each cell has MAX_PARTICLES_PER_CELL slots, starting at
+// cellIndex(cell) * MAX_PARTICLES_PER_CELL.
+export const GRID_FNS = /*wgsl*/`
+  const MAX_PARTICLES_PER_CELL: u32 = ${MAX_PARTICLES_PER_CELL};
+  const OWN_CELL: u32 = 4; // index in offsets
+  const offsets = array<vec2<i32>, 9>(
+    vec2(-1, -1), vec2(0, -1), vec2(1, -1),
+    vec2(-1, 0), vec2(0, 0), vec2(1, 0),
+    vec2(-1, 1), vec2(0, 1), vec2(1, 1)
+  );
+
+  // Positions are non-negative fixed point, so the shift equals floor(position / scale).
+  fn positionOnGrid(pos: vec2i) -> vec2i {
+    return pos >> vec2u(globals.shift);
+  }
+
+  // A u32 cast turns -1 into a huge value, so one compare per axis checks both bounds.
+  fn insideGrid(cell: vec2i) -> bool {
+    return u32(cell.x) < u32(globals.size) && u32(cell.y) < u32(globals.size);
+  }
+
+  fn cellIndex(cell: vec2i) -> u32 {
+    return u32(cell.x + cell.y * globals.size);
+  }
+`;

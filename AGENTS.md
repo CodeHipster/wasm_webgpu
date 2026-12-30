@@ -30,13 +30,14 @@ canvas.js / device.js Canvas and GPUDevice setup (device requests the adapter's 
 debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, reset
 faucet-placer.js      "Add faucet" mode: press, drag to aim, release. Draws the preview and the hint
 fps.js                FPS tracker
+scenarios.js          Repeatable test runs (?scenario=stable or ?scenario=exploding), logs the stability samples
 todo.md               Design notes, done items, and the roadmap. Read this first
 decisions.md          Decision log: design choices and the reasons behind them
 performance.md        Performance log: max particles per measured version, linked to perf-* tags
 engine/
   engine.js           Orchestrates the passes; physics loop vs. render loop
   fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
-  shader-structs.js   WGSL GlobalVars + Particle structs, shared by every shader
+  shader-structs.js   WGSL GlobalVars + Particle structs and grid lookups, shared by the shaders
   globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale)
   faucet.js           Half-circle nozzle that emits particles in one direction, per physics step
   particle-buffer.js  Particle storage buffer (starts empty) + append + debug readback
@@ -44,6 +45,7 @@ engine/
     update-gravity-clip-pass.js  Verlet integrate + gravity + clamp to box
     grid-sort-pass.js            Bucket particle indices into a spatial grid
     collision-pass.js            Resolve collisions against the 3x3 neighbouring cells
+    stats-pass.js                Measure stability (overlap, speed, particles per cell) on sampled steps
     render-pass.js               Draw particles as points, coloured by velocity
 ```
 
@@ -95,7 +97,7 @@ engine/
   `globals-buffer.js` / `particle-buffer.js` together, and keep 16-byte uniform alignment.
 - **Debugging**: `engine.debug(true)` makes each pass copy its buffers into `MAP_READ` debug
   buffers and log them after each step. Use the on-page controls to single-step or step to a
-  specific frame. Debug mode is turned off automatically by `start()` and while step-to runs.
+  specific frame (`stepTo` is async and runs as fast as the GPU allows). Debug mode is turned off automatically by `start()` and while step-to runs.
 
 ## Branches
 
@@ -143,13 +145,19 @@ for highlighting WGSL and `/*wgsl*/` literals:
 
 - There's no test suite or linter. Verify changes by running the page and
   checking the browser console for WGSL compile and validation errors. Use debug mode and
-  single-stepping to check physics behaviour.
+  single-stepping to check physics behaviour. Compare stability with `?scenario=stable` and
+  `?scenario=exploding`; the first should show no warnings, the second should turn red.
 - Keep each GPU pass in its own file under `engine/passes/`, following the existing shape:
   `constructor` (pipeline + bind group + buffers), `pass(commandEncoder)`, `debug(on)`,
   `async debugLog()`.
 - Watch GPU limits: max storage buffer binding size (128 MiB), max dispatch workgroups
   (65,535 per dimension, at workgroup size 64), and uniform alignment.
 - Avoid CPU readbacks in the non-debug path.
+- Engine monitoring (stability metrics) may cost at most **0.5%** of physics throughput. Sample twice per
+  *simulated* second: every `stepsPerSecond / 2` steps, counted in steps and not in wall time, so sampling
+  stays consistent when the engine slows down. Missing the start of an explosion is fine, the fallout still
+  shows up in later samples. Its small async readback is the exception to the rule above; never wait on it
+  in the physics loop.
 - Keep `todo.md` up to date. Mark items `- DONE` when they're completed, in the existing style.
 - Record design decisions, with the reasons, in `decisions.md`.
 - Commit messages are short and lowercase-ish; `WIP ...` is fine for in-progress work on a

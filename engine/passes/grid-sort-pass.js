@@ -1,8 +1,6 @@
-import { GLOBALS_STRUCT, PARTICLE_STRUCT } from "../shader-structs.js";
+import { GLOBALS_STRUCT, PARTICLE_STRUCT, GRID_FNS, MAX_PARTICLES_PER_CELL } from "../shader-structs.js";
 
 const shader = /*wgsl*/`
-  const MAX_PARTICLES_PER_CELL: u32 = 30; // 1024 * 1024 * 30 * 4 bytes is close to the 128MiB max storage size, so SIZE <= 1024
-
   ${GLOBALS_STRUCT}
   ${PARTICLE_STRUCT}
   // Storage Buffers
@@ -11,13 +9,7 @@ const shader = /*wgsl*/`
   @group(0) @binding(2) var<storage, read_write> grid: array<u32>; // Stores particle indices
   @group(0) @binding(3) var<storage, read_write> grid_count: array<atomic<u32>>; // Particle count per cell
 
-  // Hash function: Maps a position to a grid index
-  // Positions are non-negative fixed point, so the shift equals floor(position / scale).
-  fn gridIndex(pos: vec2i) -> u32 {
-    let cell = vec2u(pos) >> vec2u(globals.shift);
-    return cell.y * u32(globals.size) + cell.x;
-  }
-
+  ${GRID_FNS}
   @compute @workgroup_size(64)
   fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       if(id.x >= globals.particle_count){return;}
@@ -25,7 +17,7 @@ const shader = /*wgsl*/`
       let particle_index = id.x;
 
       let particle_pos = particles[particle_index].position;
-      let grid_index = gridIndex(particle_pos);
+      let grid_index = cellIndex(positionOnGrid(particle_pos));
 
       // Use atomicAdd to ensure safe writing
       let slot = atomicAdd(&grid_count[grid_index], 1);
@@ -33,14 +25,14 @@ const shader = /*wgsl*/`
         // This will make it a sparse array.
           grid[grid_index * MAX_PARTICLES_PER_CELL + slot] = particle_index;
       }
-      // TODO: debug if we every get above max particles per cell.
+      // Particles that don't fit are dropped. stats-pass.js reports the highest count.
   }
 `
 export default class GridSortPass {
 
-  constructor(device, globalsBuffer, particleBuffer, workgroupCount, size, particlesPerCell) {
+  constructor(device, globalsBuffer, particleBuffer, workgroupCount, size) {
     this.size = size;
-    this.gridBuffer = this._gridBuffer(device, size, particlesPerCell)
+    this.gridBuffer = this._gridBuffer(device, size)
     this.gridDebugBuffer = this._gridDebugBuffer(device, this.gridBuffer)
     this.gridCountBuffer = this._gridCountBuffer(device, size)
     this.gridCountDebugBuffer = this._gridCountDebugBuffer(device, this.gridCountBuffer)
@@ -74,8 +66,8 @@ export default class GridSortPass {
       const x = index % this.size;
       const y = Math.floor(index / this.size);
       console.log(`x: ${x}, y: ${y}, count:${count}`);
-      for (let i = 0; i < count; i++) {
-        const p_index = debugGrid[index * 30 + i]
+      for (let i = 0; i < Math.min(count, MAX_PARTICLES_PER_CELL); i++) {
+        const p_index = debugGrid[index * MAX_PARTICLES_PER_CELL + i]
         console.log(`\tparticle: ${p_index} `);
       }
     }
@@ -122,12 +114,11 @@ export default class GridSortPass {
     });
   }
 
-  // TODO: particles per cell in global var.
   // stores indexes to particles per cell
-  _gridBuffer(device, size, particlesPerCell) {
+  _gridBuffer(device, size) {
     return device.createBuffer({
       label: 'grid buffer',
-      size: 4 * size * size * particlesPerCell,
+      size: 4 * size * size * MAX_PARTICLES_PER_CELL,
       // COPY_DST required for clearing buffer
       // COPY_SRC for copy to debug buffer
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
