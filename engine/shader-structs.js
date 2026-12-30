@@ -47,8 +47,9 @@ export const CLAMP_TO_BOX_FN = /*wgsl*/`
   }
 `;
 
-// Slots per grid cell. 1024 * 1024 * 30 * 4 bytes is close to the default 128 MiB storage buffer limit.
-export const MAX_PARTICLES_PER_CELL = 30;
+// Slots per grid cell. Particles that do not fit are left out of collision. With 8, a grid of size 2048 exactly fits
+// the default 128 MiB storage buffer limit. See decision 9 in decisions.md.
+export const MAX_PARTICLES_PER_CELL = 8;
 
 // Grid lookups, shared by every pass that uses the grid. Needs a module-scope `globals: GlobalVars`.
 // The grid is an array of rows. Each cell has MAX_PARTICLES_PER_CELL slots, starting at

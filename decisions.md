@@ -126,17 +126,39 @@ is not what sets it apart from other simple methods.
   how piles explode.
 - Bounciness and friction can't be set directly, they would have to be added by changing the previous position.
 
-## 9. A fixed 30 slots per grid cell (starting value)
+## 9. A fixed 8 slots per grid cell
 
-**Decision:** every grid cell has room for 30 particle indices, whether they are used or not.
+**Decision:** every grid cell has room for 8 particle indices, whether they are used or not. It used to be 30, a
+starting value.
 
-**Why:** a starting value to work with, still to be optimized. Fixed slots keep adding a particle
-simple: one atomic add gives the slot. At `SIZE = 1024`, 30 slots just fit the default 128 MiB buffer limit.
+**Why:**
+- Fixed slots keep adding a particle simple: one atomic add gives the slot.
+- Without overlap at most 4 particles fit in a cell. Settled piles reach 5 at most, also when they are compressed, and
+  the heaviest pour into a corner reached 7 (see decision 14).
+- At `SIZE = 2048` the grid takes exactly 128 MiB, the default buffer limit. At `SIZE = 1024` it takes 32 MiB,
+  instead of 120 MiB.
+- Only exploding piles go over 8. Skipping particles makes those less accurate, which is acceptable: the simulation
+  is already wrong at that point.
+
+**Measured** with 10 slots, on an M3 Max with the scenarios in `scenarios.js`, one run each:
+
+| | 30 slots | 10 slots |
+|---|---|---|
+| `stable`: max particles per cell | 4 | 4 |
+| `maximum`: overlap (99th percentile) at 800,000 / 900,000 particles | 24% / 26% | 23% / 26% |
+| `maximum`: max particles per cell after settling, up to 1.2 million | 5 | 5 |
+| `maximum`: steps/s at 800,000 particles | 386 | 424 |
+
+10 slots was 6 - 12% faster from 400,000 to 1.1 million particles. The speeds in both runs had unexplained dips, so
+this is an indication.
+
+8 slots was measured later, in 3 runs against 3 with 30 slots: about 10 - 15% faster, the same overlap, and at most 5
+particles per cell after settling. See the entry of 2026-12-30 18:59 in `performance.md`.
 
 **Consequences:**
-- The grid takes about 126 MB at `SIZE = 1024`, most of it empty. Without overlap at most 4 particles
-  fit in a cell.
-- Particles that don't fit in a full cell are silently skipped by their neighbors' collision checks.
+- Particles that don't fit in a full cell are silently skipped by their neighbors' collision checks. So this limit
+  doesn't prevent crowded cells, it makes them push apart less.
+- The warning limit is also 8 particles per cell, so the warning appears when particles are being skipped, not before.
 
 ## 10. 200 steps per second with 2 solver iterations (for now)
 

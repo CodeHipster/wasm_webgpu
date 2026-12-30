@@ -83,9 +83,9 @@ engine/
   kept **non-negative on purpose**, so `position >> shift` acts as `floor()` for cell lookups.
   Don't reintroduce negative coordinates. The render pass maps to clip space with
   `world / (SIZE/2) - 1`, where `world = f32(position) * inv_scale`.
-- **Spatial grid**: `grid` holds up to `MAX_PARTICLES_PER_CELL = 30` particle indices per cell.
+- **Spatial grid**: `grid` holds up to `MAX_PARTICLES_PER_CELL = 8` particle indices per cell.
   `grid_count` holds atomic per-cell counts, cleared every step. Buffer size is
-  `4 * SIZE² * 30` bytes. On the default 128 MiB limit that caps SIZE at 1024; `device.js`
+  `4 * SIZE² * 8` bytes. On the default 128 MiB limit that caps SIZE at 2048; `device.js`
   requests the adapter's max (4 GiB on Apple silicon), which fits 2048 (tested) and 4096 (untested).
   `Engine._checkGridFits` throws a clear error when the grid doesn't fit.
 - **Collision**: each thread checks every particle in the 9 surrounding cells, adds up its
@@ -103,6 +103,15 @@ engine/
   specific frame (`stepTo` is async and runs as fast as the GPU allows). Debug mode is turned off automatically by `start()` and while step-to runs.
 
 ## Branches
+
+How changes get into `main`:
+
+- Make every change on its own branch, never directly on `main`.
+- Merge with a squash merge (`git merge --squash <branch>`, then commit), so each change is a single commit on `main`.
+- Add performance tags (`perf-YYYY-MM-DD`) on `main`, to the squashed commit. Don't tag commits on a branch: they
+  don't become part of `main`'s history.
+
+Existing branches:
 
 - `main`: the current engine, the **int/float hybrid**. Stores positions as fixed-point `i32` with
   a power-of-two scale and does the collision math in `f32` (see "Number format" above). Known
@@ -165,5 +174,6 @@ for highlighting WGSL and `/*wgsl*/` literals:
   in the physics loop.
 - Keep `todo.md` up to date. Mark items `- DONE` when they're completed, in the existing style.
 - Record design decisions, with the reasons, in `decisions.md`.
+- Work on a branch and squash merge it into `main`, see "Branches".
 - Commit messages are short and lowercase-ish; `WIP ...` is fine for in-progress work on a
   feature branch.

@@ -4,7 +4,7 @@ const shader = /*wgsl*/`
   // Storage Buffers
   @group(0) @binding(0) var<storage, read_write> particles: array<Particle>; 
   @group(0) @binding(1) var<uniform> globals: GlobalVars;
-  @group(0) @binding(2) var<storage, read_write> grid: array<u32>; // Stores particle indices, up to 30 per cell
+  @group(0) @binding(2) var<storage, read_write> grid: array<u32>; // Stores particle indices, up to MAX_PARTICLES_PER_CELL per cell
   @group(0) @binding(3) var<storage, read_write> grid_count: array<atomic<u32>>; // Particle count per cell
   @group(0) @binding(5) var<storage, read_write> collision_count: atomic<u32>; 
 

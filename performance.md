@@ -1,7 +1,7 @@
 # Performance log
 
 How many particles the engine can handle before the pile becomes unstable, and before the GPU fails to keep up
-with the requested steps/s. Add new entries at the top. Tag the commit that was measured as `perf-YYYY-MM-DD`
+with the requested steps/s. Add new entries at the top. Tag the commit on `main` that was measured as `perf-YYYY-MM-DD`
 (add `-2`, `-3` for more on the same day), and link it in the entry.
 
 ## How to measure
@@ -32,6 +32,39 @@ such pair keeps it at 100%.
 
 **Heat:** the script reads the thermal pressure level of macOS. The test waits while the computer is throttled,
 until it has been normal for 20 seconds, and measures the speed again if it was throttled at the end of a measurement.
+
+## 2026-12-30 18:59 CET
+
+**Change:** room for 8 particles per grid cell instead of 30 (`MAX_PARTICLES_PER_CELL`, decision 9 in `decisions.md`).
+**Estimated gain: 10 - 15% more steps/s**, with the same stability. The grid buffer shrinks from 120 MiB to 32 MiB.
+
+| | |
+|---|---|
+| **Max stable particles** | **900,000** in 2 of 3 runs, 800,000 in the other (overlap, 99th percentile, was 26% at 900,000) |
+| **Max particles at full speed** | **1,400,000** (median of 3 runs: 1,300,000, 1,400,000 and 1,500,000) |
+| Size | 1024 |
+| Steps/s | 200 |
+| Solver iterations | 2 |
+| Hardware | Apple M3 Max, on AC power, not throttled |
+| Method | `./perf-test.sh`, 3 runs with 8 slots and 3 with 30, on otherwise the same code |
+| Tag | `perf-2026-12-30-3` |
+
+Steps/s of each run, in the order they ran, and the gain between the medians:
+
+| Particles | 30 slots | 8 slots | Gain | Overlap, 99th percentile: 30 / 8 slots |
+|---|---|---|---|---|
+| 500,000 | 615, 619, 377 | 711, 654, 665 | 8% | 20% / 20% |
+| 700,000 | 440, 416, 292 | 513, 476, 462 | 14% | 22% / 22% |
+| 800,000 | 363, 384, 294 | 442, 423, 400 | 17% | 23 - 24% / 23 - 24% |
+| 900,000 | 340, 334, 285 | 389, 377, 350 | 13% | 25% / 25 - 26% |
+| 1,000,000 | 300, 302, 258 | 343, 330, 301 | 10% | 28 - 29% / 28 - 29% |
+| 1,400,000 | -, 202, - | 221, 216, 179 | | 39% / 38% |
+
+- The settled piles never had more than 5 particles in a cell, so no particles were skipped in the samples.
+- With 30 slots, the max at full speed was 1,100,000, 1,400,000 and 1,200,000 in the same session.
+- The speed varies a lot between runs, so the gain is an estimate. The third run of each was the slowest at most counts,
+  and some speeds drop suddenly, with 8 and with 30 slots. The cause is unknown.
+- The computer slept during the first run with 8 slots and the second with 30. Their speeds don't stand out.
 
 ## 2026-12-30 13:05 CET
 

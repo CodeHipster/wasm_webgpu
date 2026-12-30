@@ -3,7 +3,7 @@ export default async function setupDevice(context, presentationFormat){
   
   // Get the GPU device.
   const adapter = await navigator.gpu?.requestAdapter();
-  // The grid buffer grows with SIZE² (4 * SIZE² * 30 bytes). The default limit (128 MiB) caps SIZE at 1024,
+  // The grid buffer grows with SIZE² (4 * SIZE² * 8 bytes). The default limit (128 MiB) caps SIZE at 2048,
   // so ask for whatever the adapter supports. Engine checks the resulting limit against the grid it needs.
   const device = await adapter?.requestDevice({
     requiredLimits: {

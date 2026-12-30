@@ -172,7 +172,7 @@ Separate stats-pass.js, twice per simulated second, with a button to turn it off
   - overlap depth of the deepest contact, 99th percentile and max: solver can't hold the pile
   - median speed: jitter
   - max speed in diameters per step: risk of particles passing through each other
-- max particles per cell: above 30, grid-sort-pass.js drops particles from collision
+- max particles per cell: above 8, grid-sort-pass.js drops particles from collision
 - shown below the gpu backlog, red above the limits in debug-controls.js
 - repeatable test runs: ?scenario=stable and ?scenario=exploding (scenarios.js), samples are logged to the console
 
@@ -188,11 +188,10 @@ Find the combination that holds the most particles without explosions, compressi
 - the best combination is where the stability limit and the speed limit meet
 - run the maximum scenario (perf-test.sh) for several combinations. Make them url parameters first
 
-### optimize the number of slots per grid cell
-Now 30, a starting value. Without overlap at most 4 particles fit in a cell, so most of the grid buffer is empty.
-- needs headroom for overlap: compressed piles, and faucets that pour into existing particles
-- 16 slots would halve the grid buffer. Check the max particles per cell first, see "monitor engine stability"
-- 30 is defined in one place: MAX_PARTICLES_PER_CELL in shader-structs.js - DONE
+### optimize the number of slots per grid cell - DONE
+From 30 to 8, so that size 2048 fits the default 128 MiB buffer limit. See decision 9 in decisions.md.
+- 8 slots is as stable as 30 and about 10 - 15% faster, see performance.md
+- defined in one place: MAX_PARTICLES_PER_CELL in shader-structs.js
 - alternative: a compact sorted list without empty slots, at the cost of extra passes
 
 ### only count collisions in debug mode
