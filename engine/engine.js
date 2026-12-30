@@ -39,10 +39,11 @@ export default class Engine {
     this.maxStepsInFlight = 0; // peak since the last resetMaxStepsInFlight()
 
     // Buffers can't grow, so reserve room for all the particles that faucets can add:
-    // one per cell, which is a nearly full box, within what a single dispatch and buffer can handle.
+    // 1.5 per cell, within what a single dispatch and buffer can handle. A box of tightly packed particles
+    // without overlap holds about 1.15 per cell, so the last part only fits by compressing the pile.
     const maxPerDispatch = device.limits.maxComputeWorkgroupsPerDimension * 64;
     const maxPerBuffer = Math.floor(Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize) / 16);
-    this.maxParticles = Math.min(size * size, maxPerDispatch, maxPerBuffer);
+    this.maxParticles = Math.min(Math.floor(1.5 * size * size), maxPerDispatch, maxPerBuffer);
     this.faucets = [];
     this.faucetRate = 5000; // particles per simulated second, for each faucet
 

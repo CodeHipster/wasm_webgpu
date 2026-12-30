@@ -32,6 +32,7 @@ faucet-placer.js      "Add faucet" mode: press, drag to aim, release. Draws the 
 fps.js                FPS tracker
 todo.md               Design notes, done items, and the roadmap. Read this first
 decisions.md          Decision log: design choices and the reasons behind them
+performance.md        Performance log: max particles per measured version, linked to perf-* tags
 engine/
   engine.js           Orchestrates the passes; physics loop vs. render loop
   fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
@@ -58,7 +59,7 @@ engine/
     particles change speed with it, because Verlet velocity is per step. `reset()` empties the
     box: it removes all particles and faucets, and sets the step count to 0.
   - The box starts empty, faucets are the only way to add particles. Faucets (`faucet.js`) append them at the start of a step with `writeBuffer`. The particle
-    buffer is allocated for `engine.maxParticles` (about `SIZE²`); shaders must check
+    buffer is allocated for `engine.maxParticles` (`1.5 * SIZE²`, capped by the dispatch and buffer limits); shaders must check
     `globals.particle_count`, not `arrayLength(&particles)`, to skip the unused part.
   - The *render loop* runs on `requestAnimationFrame` and only runs the render pass.
 - **Particle layout**: `[x, y, prev_x, prev_y]` per particle (16 bytes), as **fixed-point `i32`**.
