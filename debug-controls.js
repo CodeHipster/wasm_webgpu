@@ -1,13 +1,5 @@
 import FaucetPlacer from "./faucet-placer.js";
-
-// Above these the pile is unstable. Based on the scenarios in scenarios.js, see decisions.md.
-const STABILITY_LIMITS = {
-  overlapP99: 0.25, // fraction of a diameter
-  overlapMax: 0.5,
-  speedMedian: 0.3, // diameters per step
-  speedMax: 1,
-  maxPerCell: 8,
-};
+import { STABILITY_LIMITS } from "./stability-limits.js";
 
 export default class Controls {
 
