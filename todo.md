@@ -104,22 +104,17 @@ Was deployed before, but has to be done again when we are finished. The page mov
 - SIZE can be any power of two (?size= in the url). The device asks for the adapter's max buffer size, so 2048 (tested) and 4096 (untested) fit the grid.
 - same throughput as the float engine, precision is the same everywhere in the box
 
-### only add particles with faucets
-Stop filling the box with random particles. The box starts empty and faucets are the only way to add particles.
-Reason: a faucet is more fun, and more stable for the engine, because less potential energy is introduced at one time.
-- remove the random start and the other initial layouts from particle-buffer.js (_singleParticle and _particleCollision are handy for debugging, decide if we keep those)
-- remove PARTICLE_COUNT and ?particles= from main.js, and make sure the engine works with 0 particles
-- reset empties the box, rename the "Reset (randomize)" button. Decide if it also removes the faucets, like it does now
-- show a hint to click the canvas, otherwise the page starts as an empty black box
-- performance tests need a full box: at the default 5000 particles/s, one faucet takes over 3 minutes to add 1M particles. Use a higher rate or several faucets
-- add it to decisions.md when done
+### only add particles with faucets - DONE
+The box starts empty and faucets are the only way to add particles, see decisions.md.
+- "Add faucet" button, then press on the canvas, drag to aim and release. A click without dragging points down
+- the faucet is a half circle, all particles move in the same direction
+- performance tests need a full box: at the default 5000 particles/s, one faucet takes over 3 minutes to add 1M particles. Use a higher rate or several faucets. One faucet can add at most about 34.000 particles/s at size 1024
 
 ### use observable controls for the engine
 So it is easy for the control visuals to update when state changes in the engine.
 
 ### make engine controllable
 - size
-- pixels
 - stiffness
   - now hardcoded in collision-pass.js: the second 0.5 in `(1 - distance) / distance * 0.5 * 0.5` (the first 0.5 is each particle's half of the overlap)
   - move it to a stiffness f32 in GlobalVars (shader-structs.js + globals-buffer.js, mind the 16-byte alignment), so it can change while running
@@ -127,7 +122,7 @@ So it is easy for the control visuals to update when state changes in the engine
   - tune it together with the solver iterations, using the stability stats (see "monitor engine stability")
 - ips - DONE (steps/s input, plus solver iterations and a reset button)
 - fps
-- pixel faucet on click/touch - DONE (click the canvas, particles/s input, default 5000)
+- pixel faucet on click/touch - DONE ("Add faucet" button, particles/s input, default 5000)
 
 ### zoom in, with circles when particles are large enough
 Zoom in on a part of the grid. The zoom level decides how particles are drawn: single pixels when individual particles are barely visible, circles when they are large enough to see the shape.
@@ -136,7 +131,7 @@ Zoom:
 - scroll / pinch to zoom around the cursor, drag to pan, and a button to reset to the full box
 - camera uniform (center + zoom), only used by render-pass.js. The physics doesn't know about it
 - subtract the camera center in fixed point, before converting to f32, so positions stay precise when zoomed in far
-- faucet clicks have to go through the camera too (debug-controls.js now assumes the full box is visible), and a drag should not add a faucet
+- faucet clicks have to go through the camera too (faucet-placer.js now assumes the full box is visible), and a drag should only pan when "add faucet" mode is off
 
 Level of detail, based on pixels per particle diameter (canvas pixels / visible diameters):
 - below ~3 pixels: points, 1 vertex and 1 pixel per particle, as it is now
@@ -180,7 +175,7 @@ Implementation:
 
 ### optimize the number of slots per grid cell
 Now 30, a starting value. Without overlap at most 4 particles fit in a cell, so most of the grid buffer is empty.
-- needs headroom for overlap: compressed piles, faucets and the random start (about 9 in the fullest cell with 1M particles at size 1024)
+- needs headroom for overlap: compressed piles, and faucets that pour into existing particles
 - 16 slots would halve the grid buffer. Check the max particles per cell first, see "monitor engine stability"
 - 30 is hardcoded in engine.js, grid-sort-pass.js (shader and debug log) and collision-pass.js. Move it to one place
 - alternative: a compact sorted list without empty slots, at the cost of extra passes

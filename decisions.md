@@ -158,3 +158,21 @@ break existing code, and there are no dependencies to keep up to date.
 **Consequences:**
 - There are no type checks, and shader errors only show up when the page runs.
 - The page needs a browser with WebGPU support.
+
+## 12. Faucets are the only way to add particles
+
+**Decision:** the box starts empty and is no longer filled with random particles. Particles are only
+added by faucets that the user places and aims.
+
+**Why:** it's more fun, and more stable for the engine, because less potential energy is introduced at
+one time. A random start also places particles on top of each other, and that overlap turns into speed.
+
+A faucet is a half circle with the round side at the back, and all its particles move in the same
+direction. They get a small random
+offset, but always leave the faucet at least 1 diameter apart.
+
+**Consequences:**
+- A higher rate needs a larger half circle. It can't be larger than the box, which limits the rate of one
+  faucet to about 34,000 particles per second at `SIZE = 1024`.
+- Filling the box for a performance test takes time.
+- A faucet doesn't notice particles that are already in front of it, so a blocked faucet still causes overlap.

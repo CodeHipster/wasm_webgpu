@@ -1,3 +1,5 @@
+import FaucetPlacer from "./faucet-placer.js";
+
 export default class Controls {
 
   constructor(engine, fps, canvas) {
@@ -23,6 +25,8 @@ export default class Controls {
     this.particleCountDiv.textContent = `particles: ${particleCount.toLocaleString()} / ${maxParticles.toLocaleString()}`;
     // Faucets stop pouring when the particle buffer is full.
     this.particleCountDiv.style.backgroundColor = faucets.length > 0 && particleCount >= maxParticles ? "#f88" : "white";
+    this.addFaucetButton.textContent = this.faucetPlacer.active ? 'Cancel adding faucet' : 'Add faucet';
+    this.faucetPlacer.updateHint();
     this.removeFaucetsButton.textContent = `Remove faucets (${faucets.length})`;
     this.removeFaucetsButton.disabled = faucets.length === 0;
 
@@ -78,32 +82,6 @@ export default class Controls {
       onChange(n);
     });
     row.appendChild(input);
-    return row;
-  }
-
-  // Checkbox to turn placing faucets on and off. Clicking (or tapping) the canvas adds a faucet there.
-  _faucetToggle() {
-    const row = document.createElement('label');
-    row.style.backgroundColor = "white";
-    row.style.borderRadius = "2px";
-    row.style.padding = "0 4px";
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.checked = true;
-    row.append(checkbox, 'click adds faucet');
-
-    const updateCursor = () => this.canvas.style.cursor = checkbox.checked ? "crosshair" : "";
-    checkbox.addEventListener("change", updateCursor);
-    updateCursor();
-
-    this.canvas.addEventListener("click", (event) => {
-      if (!checkbox.checked) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const x = (event.clientX - rect.left) / rect.width * this.engine.size;
-      const y = (1 - (event.clientY - rect.top) / rect.height) * this.engine.size; // world y points up
-      this.engine.addFaucet(x, y);
-    });
     return row;
   }
 
@@ -168,14 +146,16 @@ export default class Controls {
     const iterationsInput = this._numberInput('solver iterations', this.engine.solverIterations, 1, 64,
       n => this.engine.setSolverIterations(n));
 
-    const faucetToggle = this._faucetToggle();
+    this.faucetPlacer = new FaucetPlacer(this.engine, this.canvas);
+    this.addFaucetButton = document.createElement('button');
+    this.addFaucetButton.addEventListener("click", () => this.faucetPlacer.toggle());
     const faucetRateInput = this._numberInput('faucet particles/s', this.engine.faucetRate, 1, 1000000,
       n => this.engine.setFaucetRate(n));
     this.removeFaucetsButton = document.createElement('button');
     this.removeFaucetsButton.addEventListener("click", () => this.engine.removeFaucets());
 
     const resetButton = document.createElement('button');
-    resetButton.textContent = 'Reset (randomize)';
+    resetButton.textContent = 'Reset (empty the box)';
     resetButton.addEventListener("click", () => {
       this.engine.reset();
       // Start a fresh measuring window, the step count went back to 0.
@@ -214,7 +194,7 @@ export default class Controls {
     this.physicsDiv = this._statDiv();
     this.gpuQueueDiv = this._statDiv();
 
-    // Read-only. Set the size and the initial particle count with ?size= and ?particles= in the URL.
+    // Read-only. Set the size with ?size= in the URL.
     const sizeDiv = this._statDiv();
     sizeDiv.textContent = `size: ${this.engine.size}`;
     this.particleCountDiv = this._statDiv();
@@ -229,7 +209,7 @@ export default class Controls {
     container.appendChild(slider);
     container.appendChild(stepsPerSecondInput);
     container.appendChild(iterationsInput);
-    container.appendChild(faucetToggle);
+    container.appendChild(this.addFaucetButton);
     container.appendChild(faucetRateInput);
     container.appendChild(this.removeFaucetsButton);
     container.appendChild(this.debugButton);

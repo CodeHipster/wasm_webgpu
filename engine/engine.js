@@ -9,7 +9,7 @@ import { fractionBits } from "./fixed-point.js";
 
 export default class Engine {
 
-  constructor(device, textureFormat, particleCount, size) {
+  constructor(device, textureFormat, size) {
     this.size = size
     this.device = device;
 
@@ -38,24 +38,28 @@ export default class Engine {
     this.stepsInFlight = 0;
     this.maxStepsInFlight = 0; // peak since the last resetMaxStepsInFlight()
 
-    // Buffers can't grow, so reserve room for the particles that faucets add:
+    // Buffers can't grow, so reserve room for all the particles that faucets can add:
     // one per cell, which is a nearly full box, within what a single dispatch and buffer can handle.
     const maxPerDispatch = device.limits.maxComputeWorkgroupsPerDimension * 64;
     const maxPerBuffer = Math.floor(Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize) / 16);
-    this.maxParticles = Math.max(particleCount, Math.min(size * size, maxPerDispatch, maxPerBuffer));
+    this.maxParticles = Math.min(size * size, maxPerDispatch, maxPerBuffer);
     this.faucets = [];
     this.faucetRate = 5000; // particles per simulated second, for each faucet
 
-    const workgroupCount = this._workgroupCount(particleCount);
+    // The box starts empty, faucets are the only way to add particles.
+    // _syncParticleCount keeps these up to date.
+    const particleCount = 0;
+    const workgroupCount = 0;
 
     // const gravity = [0, 0];
     const gravity = [0, -10] // in units per second²
-    // Faucet particles start at the speed of a fall over half the box height.
-    this.faucetSpeed = Math.sqrt(2 * 10 * size / 2);
+    // Faucet particles start at half the speed of a fall over half the box height.
+    // A lower speed needs a larger nozzle for the same rate, see faucet.js.
+    this.faucetSpeed = Math.sqrt(2 * 10 * size / 2) / 2;
     this.globalsBuffer = new GlobalsBuffer(device, gravity, size, this.shift, min, max, this.stepsPerSecond, particleCount)
     const globalsGpuBuffer = this.globalsBuffer.buffer;
 
-    this.particleBuffer = new ParticleBuffer(device, particleCount, this.maxParticles, this.shift, min, max);
+    this.particleBuffer = new ParticleBuffer(device, this.maxParticles, this.shift, min, max);
     const particleGpuBuffer = this.particleBuffer.gpuBuffer();
     const colorBuffer = this.particleBuffer._gpuColorBuffer;
 
@@ -69,7 +73,7 @@ export default class Engine {
     this.collisionPass = new CollisionPass(device, globalsGpuBuffer, particleGpuBuffer, gridBuffer, gridCountBuffer, particleCount, workgroupCount);
   }
 
-  // Live particles, including the ones added by faucets.
+  // Live particles, all added by faucets.
   get particleCount() {
     return this.particleBuffer.particleCount;
   }
@@ -88,9 +92,19 @@ export default class Engine {
     this.renderPass.particleCount = this.particleCount;
   }
 
-  // Position in world units. Pours while the physics runs, until the particle buffer is full.
-  addFaucet(x, y) {
-    this.faucets.push(new Faucet(x, y, this.particleBuffer.min, this.particleBuffer.max));
+  // Position in world units, the direction can have any length but 0.
+  // Pours while the physics runs, until the particle buffer is full.
+  addFaucet(x, y, dirX, dirY) {
+    this.faucets.push(this._faucet(x, y, dirX, dirY));
+  }
+
+  // The half circle a faucet would get, without adding it: { x, y, radius } in world units.
+  previewFaucet(x, y, dirX, dirY) {
+    return this._faucet(x, y, dirX, dirY).nozzle(this.faucetRate, this.faucetSpeed);
+  }
+
+  _faucet(x, y, dirX, dirY) {
+    return new Faucet(x, y, dirX, dirY, this.particleBuffer.min, this.particleBuffer.max);
   }
 
   removeFaucets() {
@@ -154,11 +168,10 @@ export default class Engine {
     this.solverIterations = iterations;
   }
 
-  // Remove the faucets and the particles they added, scatter the initial particles randomly again,
-  // at rest, and restart the step count.
+  // Back to an empty box: remove the faucets and all particles, and restart the step count.
   reset() {
     this.removeFaucets();
-    this.particleBuffer.randomize();
+    this.particleBuffer.clear();
     this._syncParticleCount();
     this.step = 0;
     this._restart();

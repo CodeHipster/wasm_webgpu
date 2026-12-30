@@ -1,18 +1,17 @@
 // Particles are stored as fixed-point i32: [x, y, prev_x, prev_y], world position * 2^shift.
 // Layout must match PARTICLE_STRUCT in shader-structs.js.
-// The initial layouts below are built in world units (diameters) and converted once in _toFixed().
+// The buffer starts empty, faucets append particles in world units (diameters). _toFixed() converts them.
 export default class ParticleBuffer {
-  // particleCount is the number of particles to start with, capacity the number the buffers have room for.
+  // capacity is the number of particles the buffers have room for.
   // min/max are the allowed particle centre bounds, in world units.
-  constructor(device, particleCount, capacity, shift, min, max) {
+  constructor(device, capacity, shift, min, max) {
     this.device = device;
     this.scale = 2 ** shift;
-    this.initialCount = particleCount;
-    this.particleCount = particleCount; // live particles, grows with append()
+    this.particleCount = 0; // live particles, grows with append()
     this.capacity = capacity;
     this.min = min;
     this.max = max;
-    this._gpuBuffer = this._buffer(device, particleCount, capacity, min, max);
+    this._gpuBuffer = this._buffer(device, capacity);
     this._gpuColorBuffer = this._colorBuffer(device, capacity)
   }
 
@@ -64,123 +63,19 @@ export default class ParticleBuffer {
     this.particleCount += worldData.length / 4;
   }
 
-  // Back to the initial number of particles, scattered over the box at rest.
-  randomize() {
-    this.particleCount = this.initialCount;
-    const particleData = this._randomParticles(this.particleCount, this.min, this.max);
-    this.device.queue.writeBuffer(this._gpuBuffer, 0, this._toFixed(particleData));
+  // Forget all particles. Their data stays in the buffer, but is never read.
+  clear() {
+    this.particleCount = 0;
   }
 
-  _buffer(device, particleCount, capacity, min, max) {
+  _buffer(device, capacity) {
     // Create particle buffer (shared between compute & render)
     const bufferSize = capacity * 4 * 2 * 2; // 4 i32 for x,y, current pos and previous pos
-    const particleBuffer = device.createBuffer({
+    return device.createBuffer({
       label: 'particle buffer',
       size: bufferSize,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
     });
-
-    // Initialize particle positions
-    let particleData = this._randomParticles(particleCount, min, max);
-    // let particleData = this._particleCollision(max);
-    // let particleData = this._singleParticle(max);
-    device.queue.writeBuffer(particleBuffer, 0, this._toFixed(particleData));
-
-    return particleBuffer;
-  }
-
-  _singleParticle(max){
-    let particleData = new Float64Array(1 * 4);
-    let x = max / 2
-    let y = max / 2
-
-    // position
-    particleData[0 * 4] = x;
-    particleData[0 * 4 + 1] = y;
-    particleData[0 * 4 + 2] = x;
-    particleData[0 * 4 + 3] = y;
-
-    return particleData;
-  }
-
-  _particleCollision(max) {
-    let particleData = new Float64Array(2 * 4);
-    let x = max / 2
-    let y = max-1;
-
-    // position
-    particleData[0 * 4] = x -1;
-    particleData[0 * 4 + 1] = y;
-    // previousPosition, moving at x unit per second.
-    particleData[0 * 4 + 2] = particleData[0 * 4] - 1 / 256;
-    particleData[0 * 4 + 3] = y;
-
-    // position
-    particleData[1 * 4] = x + 1;
-    particleData[1 * 4 + 1] = y;
-    // previousPosition, moving at x unit per second.
-    particleData[1 * 4 + 2] = particleData[1 * 4] + 1 / 256;
-    particleData[1 * 4 + 3] = y;
-
-    return particleData;
-  }
-
-  _stackedParticles(particleCount, min, max) {
-    let particleData = new Float64Array(particleCount * 4);
-    let x = min + 1;
-    let y = max - 1;
-    let step = 1 * 3;
-    for (let i = 0; i < particleCount; i++) {
-      // Store as flat data in an array
-      if (x >= max) { x = min - 1; } // roll over to next line
-      if (y <= min) { y = max - 1; x += step; }
-      // position
-      particleData[i * 4] = x;
-      particleData[i * 4 + 1] = y;
-      // previousPosition, start at the same location, which means there is no initial velocity.
-      particleData[i * 4 + 2] = x;
-      particleData[i * 4 + 3] = y;
-      y -= step
-    }
-    return particleData;
-  }
-
-  _alignedParticles(particleCount, min, max) {
-    let particleData = new Float64Array(particleCount * 4);
-    let x = min + 1;
-    let y = max - 1;
-    let step = 1 / 2;
-    for (let i = 0; i < particleCount; i++) {
-      // Store as flat data in an array
-      if (x >= max) { x = min - 1; y -= step; } // roll over to next line
-      if (y <= min) { y = max - 1 }
-      // position
-      particleData[i * 4] = x;
-      particleData[i * 4 + 1] = y;
-      // previousPosition, start at the same location, which means there is no initial velocity.
-      particleData[i * 4 + 2] = x;
-      particleData[i * 4 + 3] = y;
-      x += step
-    }
-    return particleData;
-  }
-
-  _randomParticles(particleCount, min, max) {
-    let particleData = new Float64Array(particleCount * 4);
-    const range = max - min;
-    for (let i = 0; i < particleCount; i++) {
-      var x = min + Math.random() * range; // x in [min, max)
-      var y = min + Math.random() * range; // y in [min, max)
-
-      // Store as flat data in an array
-      // position
-      particleData[i * 4] = x;
-      particleData[i * 4 + 1] = y;
-      // previousPosition, start at the same location, which means there is no initial velocity.
-      particleData[i * 4 + 2] = x;
-      particleData[i * 4 + 3] = y;
-    }
-    return particleData;
   }
 }
 

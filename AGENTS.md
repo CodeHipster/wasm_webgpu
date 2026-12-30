@@ -14,8 +14,8 @@ Run a **Verlet-integration particle physics simulation in the browser**, at mass
   active direction is now **WebGPU for everything**: compute shaders for the physics and a
   render pipeline for drawing, all on the GPU, with no CPU round-trips in the hot loop.
   Those early demos are removed, but still in the git history (last present in `85241b1`).
-- Next ambitions (from `todo.md`): more runtime controls (size, particle
-  count, stiffness, fps), engine stability monitoring, better memory locality by reordering
+- Next ambitions (from `todo.md`): more runtime controls (size,
+  stiffness, fps), engine stability monitoring, better memory locality by reordering
   particles, mobile accelerometer gravity, refresh-rate detection, and GPU profiling.
 
 Prefer changes that keep the simulation fully GPU-resident and scale to millions of particles.
@@ -25,9 +25,10 @@ Performance and correctness of the physics both matter more than code abstractio
 
 ```
 index.html            Entry page (loads main.js as an ES module)
-main.js               Config (SIZE, PARTICLE_COUNT; ?size= / ?particles= URL overrides), wiring, render loop
+main.js               Config (SIZE; ?size= URL override), wiring, render loop
 canvas.js / device.js Canvas and GPUDevice setup (device requests the adapter's max buffer limits)
 debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, reset
+faucet-placer.js      "Add faucet" mode: press, drag to aim, release. Draws the preview and the hint
 fps.js                FPS tracker
 todo.md               Design notes, done items, and the roadmap. Read this first
 decisions.md          Decision log: design choices and the reasons behind them
@@ -36,8 +37,8 @@ engine/
   fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
   shader-structs.js   WGSL GlobalVars + Particle structs, shared by every shader
   globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale)
-  faucet.js           Emits new particles from a clicked point, per physics step
-  particle-buffer.js  Particle storage buffer + initial layouts + debug readback
+  faucet.js           Half-circle nozzle that emits particles in one direction, per physics step
+  particle-buffer.js  Particle storage buffer (starts empty) + append + debug readback
   passes/
     update-gravity-clip-pass.js  Verlet integrate + gravity + clamp to box
     grid-sort-pass.js            Bucket particle indices into a spatial grid
@@ -54,9 +55,9 @@ engine/
     slow GPU shows as slow motion instead of a growing backlog. Each step encodes:
     gravity/integrate/clip → `solverIterations` × (grid sort → collision), then submits.
   - Changing steps/s rewrites the gravity step in the uniform buffer (`gravity * dt²`); moving
-    particles change speed with it, because Verlet velocity is per step. `reset()` scatters the
-    particles randomly again and sets the step count to 0. It also removes the faucets and their particles.
-  - Faucets (`faucet.js`) append particles at the start of a step with `writeBuffer`. The particle
+    particles change speed with it, because Verlet velocity is per step. `reset()` empties the
+    box: it removes all particles and faucets, and sets the step count to 0.
+  - The box starts empty, faucets are the only way to add particles. Faucets (`faucet.js`) append them at the start of a step with `writeBuffer`. The particle
     buffer is allocated for `engine.maxParticles` (about `SIZE²`); shaders must check
     `globals.particle_count`, not `arrayLength(&particles)`, to skip the unused part.
   - The *render loop* runs on `requestAnimationFrame` and only runs the render pass.
