@@ -12,7 +12,8 @@ export const GLOBALS_STRUCT = /*wgsl*/`
     inv_scale: f32,      // 1 / 2^shift: fixed point -> world units (exact, power of two)
     inv_ref_speed_sq: f32, // 1 / |velocity after 2 s of free fall|², fixed point per step. For coloring.
     particle_count: u32, // live particles. The particle buffer is larger, to leave room for faucets.
-    // 8 bytes of padding (implicit) to reach 48 bytes
+    stiffness: f32,      // fraction of the overlap that collision resolves per solver iteration, 0..1
+    // 4 bytes of padding (implicit) to reach 48 bytes
   };
 `;
 

@@ -69,7 +69,7 @@ particles drift to the bottom left. Writing only your own particle needs no atom
 
 ## 5. Softer pushes, repeated several times per step
 
-**Decision:** a collision only corrects 50% of the overlap. The grid sort and collision passes are
+**Decision:** a collision only corrects 50% of the overlap by default (`stiffness`, adjustable while running). The grid sort and collision passes are
 repeated a number of times per step (`solverIterations`).
 
 **Why:** a particle in a pile touches about 6 others, and all their pushes are added up. At 80% the
