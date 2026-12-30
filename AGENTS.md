@@ -174,6 +174,7 @@ for highlighting WGSL and `/*wgsl*/` literals:
   in the physics loop.
 - Keep `todo.md` up to date. Mark items `- DONE` when they're completed, in the existing style.
 - Record design decisions, with the reasons, in `decisions.md`.
+- Don't commit unless the user explicitly asks for it. Leave the changes uncommitted, so that they can be reviewed first.
 - Work on a branch and squash merge it into `main`, see "Branches".
 - Commit messages are short and lowercase-ish; `WIP ...` is fine for in-progress work on a
   feature branch.
