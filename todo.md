@@ -174,6 +174,13 @@ Left to do:
 - use it to find the fewest solver iterations that keep the 99th percentile overlap low.
   At size 1024 stay below ~1.2M particles: above that the box is too full to avoid overlap
 
+### find the optimal solver iterations and steps/s
+Find the combination that holds the most particles without explosions, compression or particles moving too fast.
+- now 200 steps/s with 2 iterations: stable up to 900k particles, while the GPU keeps up until 1.4M (performance.md)
+- so there is GPU time left to spend on more iterations or more steps/s
+- the best combination is where the stability limit and the speed limit meet
+- run the maximum scenario (perf-test.sh) for several combinations. Make them url parameters first
+
 ### optimize the number of slots per grid cell
 Now 30, a starting value. Without overlap at most 4 particles fit in a cell, so most of the grid buffer is empty.
 - needs headroom for overlap: compressed piles, and faucets that pour into existing particles

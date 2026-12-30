@@ -31,6 +31,9 @@ debug-controls.js     On-page controls: start/stop, single step, step-to, speed,
 faucet-placer.js      "Add faucet" mode: press, drag to aim, release. Draws the preview and the hint
 fps.js                FPS tracker
 scenarios.js          Repeatable test runs (?scenario=stable or ?scenario=exploding), logs the stability samples
+stability-limits.js   Above these a pile counts as unstable (warnings on the page, and the performance test)
+thermal.js            Lets the performance test wait while the computer is throttled because of heat
+perf-test.sh          Measures the max number of particles, for performance.md
 todo.md               Design notes, done items, and the roadmap. Read this first
 decisions.md          Decision log: design choices and the reasons behind them
 performance.md        Performance log: max particles per measured version, linked to perf-* tags
@@ -152,6 +155,8 @@ for highlighting WGSL and `/*wgsl*/` literals:
   `async debugLog()`.
 - Watch GPU limits: max storage buffer binding size (128 MiB), max dispatch workgroups
   (65,535 per dimension, at workgroup size 64), and uniform alignment.
+- Measure the max number of particles with `./perf-test.sh`, and log it in `performance.md`. The definitions of
+  "unstable" and "too slow" are there too, keep using them so that entries can be compared.
 - Avoid CPU readbacks in the non-debug path.
 - Engine monitoring (stability metrics) may cost at most **0.5%** of physics throughput. Sample twice per
   *simulated* second: every `stepsPerSecond / 2` steps, counted in steps and not in wall time, so sampling
