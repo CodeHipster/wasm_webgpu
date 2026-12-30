@@ -7,7 +7,7 @@ import StatsPass from "./passes/stats-pass.js";
 import RenderPass from "./passes/render-pass.js";
 import Faucet from "./faucet.js";
 import { fractionBits } from "./fixed-point.js";
-import { MAX_PARTICLES_PER_CELL } from "./shader-structs.js";
+import { MAX_PARTICLES_PER_CELL, MAX_SPEED } from "./shader-structs.js";
 
 // Physics steps that can be queued on the GPU at the same time.
 const MAX_QUEUED_STEPS = 8;
@@ -60,6 +60,9 @@ export default class Engine {
     // Faucet particles start at half the speed of a fall over half the box height.
     // A lower speed needs a larger nozzle for the same rate, see faucet.js.
     this.faucetSpeed = Math.sqrt(2 * 10 * size / 2) / 2;
+    // At 50 steps/s piles got compressed (over 60% overlap). Faucets also have to stay below the speed limit:
+    // otherwise particles are slowed down right after they leave the nozzle, and end up on top of each other.
+    this.minStepsPerSecond = Math.max(100, Math.ceil(this.faucetSpeed / MAX_SPEED));
     this.globalsBuffer = new GlobalsBuffer(device, gravity, size, this.shift, min, max, this.stepsPerSecond, particleCount)
     const globalsGpuBuffer = this.globalsBuffer.buffer;
 
@@ -166,10 +169,10 @@ export default class Engine {
 
   // Changes dt (= 1 / stepsPerSecond) and so the gravity step.
   // Velocity is implicit (position - prev_position, per step), so moving particles change speed
-  // with the step rate. Resting piles are unaffected.
+  // with the step rate. Resting piles are unaffected. Not lower than minStepsPerSecond.
   setStepsPerSecond(stepsPerSecond) {
-    this.stepsPerSecond = stepsPerSecond;
-    this.globalsBuffer.setStepsPerSecond(stepsPerSecond);
+    this.stepsPerSecond = Math.max(stepsPerSecond, this.minStepsPerSecond);
+    this.globalsBuffer.setStepsPerSecond(this.stepsPerSecond);
     this._restart();
   }
 

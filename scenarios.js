@@ -49,7 +49,7 @@ async function runFill(engine, { rate, fillSteps, settleSteps, solverIterations,
 
 // The max overlap is left out: two particles at exactly the same position never separate, so a single
 // pair keeps it at 100%, however stable the rest of the pile is.
-const MAXIMUM_METRICS = ['overlapP99', 'speedMedian', 'speedMax', 'maxPerCell'];
+const MAXIMUM_METRICS = ['overlapP99', 'speedMedian', 'speedLimited', 'maxPerCell'];
 
 // Adds particles in batches. After each batch the faucet stops and the pile settles, because landing particles
 // cross the limits in any pile. Then it observes a fixed number of steps. The definitions are in performance.md.
@@ -100,7 +100,7 @@ async function runMaximum(engine, { rate, batch, settleSteps, observeSteps, solv
     const lowest = key => Math.min(...samples.map(s => s[key])); // above the limit = unstable
     const row = {
       particles: engine.particleCount, stepsPerSecond: Math.round(speed), samples: samples.length,
-      overlapP99: lowest('overlapP99'), speedMedian: lowest('speedMedian'), speedMax: lowest('speedMax'),
+      overlapP99: lowest('overlapP99'), speedMedian: lowest('speedMedian'), speedLimited: lowest('speedLimited'),
       maxPerCell: lowest('maxPerCell'), overlapMax: lowest('overlapMax'),
       crossed: crossed.join(' '), throttled: hot ?? 'unknown',
     };

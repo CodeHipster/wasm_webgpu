@@ -22,9 +22,11 @@ stable particles is the last batch before the first unstable one. The metrics an
 |---|---|
 | Overlap, 99th percentile | 25% of a diameter |
 | Median speed | 0.3 diameters per step |
-| Max speed | 1 diameter per step |
+| Slowed down by the speed limit | 1% of the particles that touch another one |
 | Max particles per cell | 8 |
 
+Entries up to 2026-12-30 used the max speed, with a limit of 1 diameter per step, instead of the speed limit metric. The
+max never decided a result: the first metric to cross its limit was always the overlap.
 Max overlap is logged, but doesn't count: two particles at exactly the same position never separate, so one
 such pair keeps it at 100%.
 

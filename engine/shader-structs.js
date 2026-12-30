@@ -47,6 +47,34 @@ export const CLAMP_TO_BOX_FN = /*wgsl*/`
   }
 `;
 
+// Speed limit in diameters per step. A particle that passes the center of another one within a step is pushed further in
+// the direction it was going, so without a limit it keeps speeding up. See decision 15 in decisions.md.
+export const MAX_SPEED = 0.75;
+
+// The Verlet step: velocity plus gravity, before and after the speed limit. In fixed point per step.
+// Shared by the gravity pass, which applies the limit, and the stats pass, which counts how often that happens.
+// Needs a module-scope `globals: GlobalVars`.
+export const VELOCITY_FNS = /*wgsl*/`
+  const MAX_SPEED: f32 = ${MAX_SPEED};
+
+  fn next_velocity(p: Particle) -> vec2i {
+    return p.position - p.prev_position + globals.gravity_step;
+  }
+
+  // Squared, in diameters per step. A sqrt() is only needed for the few particles above the limit.
+  fn speed_sq(velocity: vec2i) -> f32 {
+    let v = vec2f(velocity) * globals.inv_scale;
+    return dot(v, v);
+  }
+
+  // Below the limit the velocity is returned as it was, so integration stays exact.
+  fn limit_velocity(velocity: vec2i) -> vec2i {
+    let sq = speed_sq(velocity);
+    if (sq <= MAX_SPEED * MAX_SPEED) { return velocity; }
+    return vec2i(round(vec2f(velocity) * (MAX_SPEED / sqrt(sq))));
+  }
+`;
+
 // Slots per grid cell. Particles that do not fit are left out of collision. With 8, a grid of size 2048 exactly fits
 // the default 128 MiB storage buffer limit. See decision 9 in decisions.md.
 export const MAX_PARTICLES_PER_CELL = 8;

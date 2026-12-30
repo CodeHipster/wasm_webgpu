@@ -1,9 +1,10 @@
-import { GLOBALS_STRUCT, PARTICLE_STRUCT, CLAMP_TO_BOX_FN } from "../shader-structs.js";
+import { GLOBALS_STRUCT, PARTICLE_STRUCT, CLAMP_TO_BOX_FN, VELOCITY_FNS } from "../shader-structs.js";
 
 const shader = /* wgsl */`
   ${GLOBALS_STRUCT}
   ${PARTICLE_STRUCT}
   ${CLAMP_TO_BOX_FN}
+  ${VELOCITY_FNS}
   @group(0) @binding(0) var<storage, read_write> particles: array<Particle>;
   @group(0) @binding(1) var<uniform> globals: GlobalVars;
 
@@ -17,7 +18,8 @@ const shader = /* wgsl */`
     // Verlet integration step
     let temp = p.position;
     // All fixed point, so this is exact: no rounding, no drift. gravity_step is gravity * dt², precomputed.
-    p.position = p.position + (p.position - p.prev_position) + globals.gravity_step;
+    // Only particles above the speed limit are rounded.
+    p.position = p.position + limit_velocity(next_velocity(p));
     p.prev_position = temp;
 
     // Apply boundary constraints (keep particles inside the box)
@@ -28,7 +30,7 @@ const shader = /* wgsl */`
 `;
 
 // This pass updates the particle position based on previous positions
-// And applies gravity forces
+// And applies gravity forces and the speed limit
 // Then clips it to within the bounding box
 export default class GravityPass {
 

@@ -1,20 +1,20 @@
-import { GLOBALS_STRUCT, PARTICLE_STRUCT, GRID_FNS } from "../shader-structs.js";
+import { GLOBALS_STRUCT, PARTICLE_STRUCT, GRID_FNS, VELOCITY_FNS } from "../shader-structs.js";
 
 // Overlap: linear buckets of 1% of a diameter.
 const OVERLAP_BUCKETS = 100;
-// Speed: logarithmic buckets, because jitter (~1e-4 diameters per step) and impacts (~1) are far apart.
+// Speed: logarithmic buckets, because jitter (~1e-4 diameters per step) and impacts (~0.75) are far apart.
 // The first bucket starts at 2^SPEED_MIN_LOG2 diameters per step and holds everything below it too.
 const SPEED_MIN_LOG2 = -16;
 const SPEED_BUCKETS_PER_OCTAVE = 8;
 const SPEED_BUCKETS = 160; // up to 2^4 diameters per step
-// Atomics are integers, so maximums are stored as fixed point.
+// Atomics are integers, so the max overlap is stored as fixed point.
 const MAX_SCALE = 2 ** 20;
 const HEADER = 3; // u32 values before the histograms
 
 const shader = /*wgsl*/`
   struct Stats {
     max_overlap: atomic<u32>, // fixed point, MAX_SCALE
-    max_speed: atomic<u32>,   // fixed point, MAX_SCALE
+    speed_limited: atomic<u32>, // particles that will be slowed down by the speed limit in the next step
     max_per_cell: atomic<u32>,
     overlap: array<atomic<u32>, ${OVERLAP_BUCKETS}>,
     speed: array<atomic<u32>, ${SPEED_BUCKETS}>,
@@ -31,6 +31,7 @@ const shader = /*wgsl*/`
   ${GLOBALS_STRUCT}
   ${PARTICLE_STRUCT}
   ${GRID_FNS}
+  ${VELOCITY_FNS}
 
   @compute @workgroup_size(64)
   fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -67,9 +68,10 @@ const shader = /*wgsl*/`
     let speed_bucket = (log2(max(speed, exp2(${SPEED_MIN_LOG2}.0))) - ${SPEED_MIN_LOG2}.0) * ${SPEED_BUCKETS_PER_OCTAVE}.0;
 
     let overlap_fixed = u32(overlap * MAX_SCALE);
-    let speed_fixed = u32(min(speed, 4095) * MAX_SCALE);
     if (overlap_fixed > atomicLoad(&stats.max_overlap)) { atomicMax(&stats.max_overlap, overlap_fixed); }
-    if (speed_fixed > atomicLoad(&stats.max_speed)) { atomicMax(&stats.max_speed, speed_fixed); }
+    // The gravity pass of the next step does the same check on the same values, so this count is exact
+    // and the gravity pass itself doesn't have to count anything.
+    if (speed_sq(next_velocity(p)) > MAX_SPEED * MAX_SPEED) { atomicAdd(&stats.speed_limited, 1); }
     atomicAdd(&stats.overlap[min(u32(overlap * ${OVERLAP_BUCKETS}.0), ${OVERLAP_BUCKETS - 1}u)], 1);
     atomicAdd(&stats.speed[min(u32(max(speed_bucket, 0)), ${SPEED_BUCKETS - 1}u)], 1);
   }
@@ -158,7 +160,7 @@ export default class StatsPass {
   }
 }
 
-// Overlap is a fraction of a diameter, speed is in diameters per step.
+// Overlap is a fraction of a diameter, speed is in diameters per step, speedLimited a fraction of the contacts.
 function parse(data, step) {
   const overlaps = data.subarray(HEADER, HEADER + OVERLAP_BUCKETS);
   const contacts = overlaps.reduce((sum, n) => sum + n, 0); // particles that overlap at least one other
@@ -170,7 +172,7 @@ function parse(data, step) {
     overlapP99: contacts ? (percentileBucket(overlaps, contacts, 0.99) + 1) / OVERLAP_BUCKETS : 0, // upper edge
     overlapMax: data[0] / MAX_SCALE,
     speedMedian: contacts ? 2 ** (SPEED_MIN_LOG2 + (speedBucket + 0.5) / SPEED_BUCKETS_PER_OCTAVE) : 0,
-    speedMax: data[1] / MAX_SCALE,
+    speedLimited: contacts ? data[1] / contacts : 0,
     maxPerCell: data[2],
   };
 }

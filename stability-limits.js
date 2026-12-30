@@ -3,6 +3,6 @@ export const STABILITY_LIMITS = {
   overlapP99: 0.25, // fraction of a diameter
   overlapMax: 0.5,
   speedMedian: 0.3, // diameters per step
-  speedMax: 1,
+  speedLimited: 0.01, // fraction of the touching particles
   maxPerCell: 8,
 };

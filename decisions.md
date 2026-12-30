@@ -220,11 +220,14 @@ It can be turned off. It may cost at most 0.5% of the physics throughput.
 
 | | stable | exploding | limit |
 |---|---|---|---|
-| Overlap, 99th percentile | up to 13% | 100% | 25% |
-| Overlap, max | up to 30% | 100% | 50% |
-| Median speed (diameters per step) | up to 0.14 | 0.4 - 0.74 | 0.3 |
-| Max speed (diameters per step) | up to 0.5 | 8 - 10 | 1 |
-| Max particles per cell | 4 | 150 - 3500 | 8 |
+| Overlap, 99th percentile | up to 17% | 59 - 81% | 25% |
+| Overlap, max | up to 32% | 71 - 100% | 50% |
+| Median speed (diameters per step) | up to 0.16 | 0.10 - 0.40 | 0.3 |
+| Slowed down by the speed limit | 0% | 0.1 - 10% | 1% |
+| Max particles per cell | 4 | 3 - 22 | 8 |
+
+Measured again after the speed limit was added (decision 15), which makes explosions less violent. The overlap is now the
+clearest sign of one, the other metrics are not above their limit in every sample.
 
 **Consequences:**
 - The cost is relative to the physics: 0.3 - 0.4% at the defaults with 800,000 particles on an M3 Max, but
@@ -262,3 +265,53 @@ doubles. It used to be the same for x and y, with 16 values.
 - No measurable cost: 99.7% of the previous steps/s, with a margin of 0.8%. The offset is calculated from the index, so
   it takes no memory.
 - Two particles at exactly the same position still never separate. That is now rare, but not impossible.
+
+## 15. Particles can't move faster than 0.75 diameters per step
+
+**Decision:** the gravity pass limits the speed of every particle to 0.75 diameters per step (`MAX_SPEED` in
+`shader-structs.js`). The stats pass measures how many particles are slowed down by it, which replaces the max speed as a
+stability metric. Steps per second can't be set below 100.
+
+**Why:** in heavy pours some particles reached 4 - 6 diameters per step. Collisions only look at the positions at the end
+of a step. When a particle passes the center of another one within a step, the push points in the direction it was already
+going, so it speeds up instead of bouncing back. A faster particle passes more centers, so it keeps speeding up. 98% of
+the speed gained by particles above 1 diameter per step came from these collisions.
+
+At 0.75, falling particles at `SIZE = 1024` and 200 steps/s are practically never slowed down: they reach about 0.76 at
+the bottom, including the speed of the faucet.
+
+**Measured** in a test version, at `SIZE = 1024` with one faucet at 34,000 particles/s pouring straight down for 3,000 steps, then settling
+for 1,500. The values are the highest of the samples, taken every 500 steps:
+
+| | no limit | 4 solver iterations | 400 steps/s | limit of 0.75 |
+|---|---|---|---|---|
+| Max speed (diameters per step) | 5.8 | 6.2 | 0.4 | 1.1 |
+| Particles above 1 diameter per step | 1,793 of 427,000 | 1,084 | 0 | 2 |
+
+The max is above 0.75 with the limit, because collisions still push particles after it is applied. The next step limits
+them again, so it doesn't add up. The run with 400 steps/s took twice the steps, and was sampled every 1,000 steps.
+
+The limit has no measurable cost: 100.6% of the steps/s without it, with a margin of about 2% (12 interleaved
+measurements of 300 steps each, 800,000 particles, M3 Max).
+
+**How it is counted:** the gravity pass doesn't count anything, because it runs for every particle in every step. The
+stats pass runs at the end of a sampled step, and does the same check on the same values as the gravity pass of the next
+step, with the same code (`VELOCITY_FNS`). So the count is exact. It matched a separate count on the CPU.
+- Only particles that touch another one count, like for the other metrics. Particles that fall at the speed limit, which
+  is normal in large boxes or with few steps per second, say nothing about the pile.
+- It is a fraction of the touching particles. Settled piles are at 0%, a heavy pour is mostly below 0.2%, and an exploding
+  pile is mostly at 2 - 10%. The first few particles to land can go above the limit of 1% for a moment.
+
+**Alternatives:**
+- Accepting the fast particles. They were at most 0.4% of the particles and the pile recovered by itself, but the limit is
+  small and free.
+- More steps per second. Works, but twice the steps cost twice the GPU time.
+- More solver iterations. Doesn't help, because the push still points the wrong way.
+
+**Consequences:**
+- Falling particles have a maximum speed: 150 diameters per second at 200 steps/s, and less with fewer steps/s. At
+  `SIZE = 2048` that slows down the last part of a fall over the full height.
+- Faucets have to pour slower than the limit, otherwise particles stack up at the nozzle. That needs 68 steps/s at
+  `SIZE = 1024`, 96 at 2048 and 135 at 4096. The minimum is 100, or higher when the faucet needs it.
+- The minimum doesn't make a pile stable. At 100 steps/s and 2 solver iterations the overlap at `SIZE = 1024` was still
+  above its limit.

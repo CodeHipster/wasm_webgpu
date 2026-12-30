@@ -16,10 +16,12 @@ particles stack up in a single grid cell - DONE
   - above 30 per cell the rest is dropped from collision, which makes the stack grow faster. It isn't the cause
   - fixed with an inverse wall offset for x and y, and more offset values, see decisions.md
 
-particles move too fast in heavy pours
-  - seen at size 1024, 200 steps/s, 2 iterations, one faucet at 34.000 particles/s pouring straight down: max speed is about
-    4 diameters per step, the limit is 1
-  - same with and without the wall offset fix, so not related to the stacks in the corners
+particles move too fast in heavy pours - DONE
+  - seen at size 1024, 200 steps/s, 2 iterations, one faucet at 34.000 particles/s pouring straight down: max speed was about
+    4 - 6 diameters per step
+  - cause: a particle that passes the center of another one within a step is pushed further in the direction it was
+    already going, so it speeds up instead of bouncing back
+  - fixed with a speed limit of 0.75 diameters per step in update-gravity-clip-pass.js, see decision 15 in decisions.md
 
 ## Goal
 verlet integration between particles and the bounding box
@@ -123,6 +125,14 @@ The box starts empty and faucets are the only way to add particles, see decision
 - the faucet is a half circle, all particles move in the same direction
 - performance tests need a full box: at the default 5000 particles/s, one faucet takes over 3 minutes to add 1M particles. Use a higher rate or several faucets. One faucet can add at most about 34.000 particles/s at size 1024
 
+### separate faucets from the engine
+Faucets are one of the uses of the engine, the engine should not have to know about them.
+- now engine.js has the faucet list, faucetRate and faucetSpeed, addFaucet / previewFaucet / removeFaucets, and runs them in every step (_runFaucets)
+- the engine only needs a general way to add particles, and a hook at the start of each step, so that adding particles stays in sync with the steps
+- maybe use cases can request limits on the engine. For example, faucets need a minimum steps/s to stay below the speed limit
+  (minStepsPerSecond, now calculated from faucetSpeed in engine.js). The engine combines the requests with its own minimum
+- also used by scenarios.js, debug-controls.js and faucet-placer.js
+
 ### use observable controls for the engine
 So it is easy for the control visuals to update when state changes in the engine.
 
@@ -171,7 +181,7 @@ Separate stats-pass.js, twice per simulated second, with a button to turn it off
 - measured on particles that touch another one, falling particles say nothing about the pile:
   - overlap depth of the deepest contact, 99th percentile and max: solver can't hold the pile
   - median speed: jitter
-  - max speed in diameters per step: risk of particles passing through each other
+  - how many particles are slowed down by the speed limit: particles are pushed too hard
 - max particles per cell: above 8, grid-sort-pass.js drops particles from collision
 - shown below the gpu backlog, red above the limits in debug-controls.js
 - repeatable test runs: ?scenario=stable and ?scenario=exploding (scenarios.js), samples are logged to the console

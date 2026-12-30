@@ -19,7 +19,10 @@ Run a **Verlet-integration particle physics simulation in the browser**, at mass
   particles, mobile accelerometer gravity, refresh-rate detection, and GPU profiling.
 
 Prefer changes that keep the simulation fully GPU-resident and scale to millions of particles.
-Performance and correctness of the physics both matter more than code abstraction.
+**Many particles with a sufficiently stable engine come first, not simulation accuracy.** Sufficiently stable means
+that piles hold up, don't explode, and recover by themselves after a disturbance. Small inaccuracies that few particles
+have, and that disappear again, are acceptable. Don't spend GPU time on fixing them, unless they make the engine unstable.
+Performance and stability both matter more than code abstraction.
 
 ## Repository layout
 
@@ -45,10 +48,10 @@ engine/
   faucet.js           Half-circle nozzle that emits particles in one direction, per physics step
   particle-buffer.js  Particle storage buffer (starts empty) + append + debug readback
   passes/
-    update-gravity-clip-pass.js  Verlet integrate + gravity + clamp to box
+    update-gravity-clip-pass.js  Verlet integrate + gravity + speed limit + clamp to box
     grid-sort-pass.js            Bucket particle indices into a spatial grid
     collision-pass.js            Resolve collisions against the 3x3 neighbouring cells
-    stats-pass.js                Measure stability (overlap, speed, particles per cell) on sampled steps
+    stats-pass.js                Measure stability (overlap, speed, speed limit, particles per cell) on sampled steps
     render-pass.js               Draw particles as points, coloured by velocity
 ```
 
@@ -73,7 +76,8 @@ engine/
   `shift = 30 - log2(SIZE)` (`fixed-point.js`), so the box spans `[0, 2^30)` for every SIZE and
   leaves i32 headroom for the Verlet step. `SIZE` **must be a power of two**. Precision is the
   same everywhere in the box (1024 → 2^20 steps per diameter). Integration, gravity and clamping
-  are pure integer adds (exact, no drift); gravity is precomputed as `gravity * dt²` in fixed point.
+  are pure integer adds (exact, no drift), only particles above the speed limit (`MAX_SPEED`, 0.75 diameters per step)
+  are scaled down in floats; gravity is precomputed as `gravity * dt²` in fixed point.
   Collision subtracts in ints (exact), converts only the small difference to `f32` with
   `* inv_scale` (exact, power of two), does the math in floats, and converts the summed push
   back with `round(total * scale)`. Don't subtract two positions in f32: that's the precision

@@ -66,7 +66,7 @@ export default class Controls {
       [this.overlapDiv, 'overlapP99', 'overlap p99', percent],
       [this.overlapMaxDiv, 'overlapMax', 'overlap max', percent],
       [this.jitterDiv, 'speedMedian', 'median speed', v => `${v.toFixed(4)} /step`],
-      [this.speedMaxDiv, 'speedMax', 'max speed', v => `${v.toFixed(2)} /step`],
+      [this.speedLimitedDiv, 'speedLimited', 'speed limited', v => `${(v * 100).toFixed(2)}%`],
       [this.perCellDiv, 'maxPerCell', 'max per cell', v => v],
     ];
     for (const [div, key, label, format] of lines) {
@@ -162,7 +162,7 @@ export default class Controls {
       }
     });
 
-    const stepsPerSecondInput = this._numberInput('steps/s', this.engine.stepsPerSecond, 1, 4096,
+    const stepsPerSecondInput = this._numberInput('steps/s', this.engine.stepsPerSecond, this.engine.minStepsPerSecond, 4096,
       n => this.engine.setStepsPerSecond(n));
     const iterationsInput = this._numberInput('solver iterations', this.engine.solverIterations, 1, 64,
       n => this.engine.setSolverIterations(n));
@@ -219,7 +219,7 @@ export default class Controls {
     this.overlapDiv = this._statDiv();
     this.overlapMaxDiv = this._statDiv();
     this.jitterDiv = this._statDiv();
-    this.speedMaxDiv = this._statDiv();
+    this.speedLimitedDiv = this._statDiv();
     this.perCellDiv = this._statDiv();
     this.monitoringButton = document.createElement('button');
     this.monitoringButton.addEventListener("click", () => this.engine.setMonitoring(!this.engine.monitoring));
@@ -237,7 +237,7 @@ export default class Controls {
     container.appendChild(this.overlapDiv);
     container.appendChild(this.overlapMaxDiv);
     container.appendChild(this.jitterDiv);
-    container.appendChild(this.speedMaxDiv);
+    container.appendChild(this.speedLimitedDiv);
     container.appendChild(this.perCellDiv);
     container.appendChild(this.monitoringButton);
     container.appendChild(this.stepCountDiv);
