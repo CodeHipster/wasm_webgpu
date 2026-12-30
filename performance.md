@@ -35,6 +35,41 @@ such pair keeps it at 100%.
 **Heat:** the script reads the thermal pressure level of macOS. The test waits while the computer is throttled,
 until it has been normal for 20 seconds, and measures the speed again if it was throttled at the end of a measurement.
 
+## 2026-12-30 20:12 CET
+
+**Change:** particles can't move faster than 0.75 diameters per step (decision 15 in `decisions.md`). The speed limit
+metric replaces the max speed in the definition of unstable.
+**No measurable change** in stability or speed.
+
+| | |
+|---|---|
+| **Max stable particles** | **900,000** in all 3 runs (unstable at 1,000,000: overlap, 99th percentile) |
+| **Max particles at full speed** | **1,300,000** (median of 3 runs: 1,200,000, 1,300,000 and 1,400,000) |
+| Size | 1024 |
+| Steps/s | 200 |
+| Solver iterations | 2 |
+| Hardware | Apple M3 Max, on AC power, not throttled |
+| Method | `./perf-test.sh`, 3 runs |
+| Tag | `perf-2026-12-30-4` (commit `a6cf456`) |
+
+Steps/s of each run, and the median compared to the 8 slots runs of the previous entry:
+
+| Particles | Steps/s | Median | Previous median | Overlap, 99th percentile |
+|---|---|---|---|---|
+| 500,000 | 713, 513, 691 | 691 | 665 | 19 - 20% |
+| 700,000 | 512, 403, 476 | 476 | 476 | 22 - 23% |
+| 800,000 | 417, 367, 429 | 417 | 423 | 23 - 24% |
+| 900,000 | 387, 329, 367 | 367 | 377 | 25% |
+| 1,000,000 | 333, 306, 319 | 319 | 330 | 28 - 29% |
+| 1,300,000 | 161, 214, 230 | 214 | | 37 - 38% |
+| 1,400,000 | -, 199, 210 | | 216 | 38 - 39% |
+
+- The max at full speed is 100,000 lower than in the previous entry, but within the spread between runs. The first run
+  dropped suddenly from 260 to 161 steps/s at 1,300,000, which didn't happen in the other two. The second run missed
+  1,400,000 by 1 step/s.
+- A direct comparison with and without the limit, on the same pile, found no difference (decision 15).
+- No particles were slowed down by the speed limit in any of the settled piles.
+
 ## 2026-12-30 18:59 CET
 
 **Change:** room for 8 particles per grid cell instead of 30 (`MAX_PARTICLES_PER_CELL`, decision 9 in `decisions.md`).
