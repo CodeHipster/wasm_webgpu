@@ -13,7 +13,7 @@ Add new entries at the top. Tag the commit that was measured as `perf-YYYY-MM-DD
 | Solver iterations | 2 |
 | Hardware | Apple M3 Max |
 | Method | eyeballed: the count just before the GPU started to fall behind |
-| Tag | `perf-2026-12-30` (commit `461e8a3`) |
+| Tag | `perf-2026-12-30` (commit `3f1df02`) |
 
-Measured with one uncommitted change on top of the tag: `maxParticles` in `engine/engine.js` raised from
-`SIZE²` to `1.5 * SIZE²`. The tagged commit itself stops at 1,048,576 particles at this size.
+This commit raised `maxParticles` from `SIZE²` to `1.5 * SIZE²`, which makes room for more than 1,048,576
+particles at this size.
