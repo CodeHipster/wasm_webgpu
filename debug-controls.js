@@ -1,6 +1,9 @@
 import FaucetPlacer from "./faucet-placer.js";
 import { STABILITY_LIMITS } from "./stability-limits.js";
 
+// Percentage. Above this the summed pushes of all neighbours can overshoot, see collision-pass.js.
+const SAFE_STIFFNESS = 50;
+
 export default class Controls {
 
   constructor(engine, fps, canvas) {
@@ -20,6 +23,7 @@ export default class Controls {
     
     this.debugButton.textContent = `debug: ${this.engine._debug}`;
     this.ips.textContent = `speed: ${this.engine._speed}`;
+    this.stiffnessWarning.style.display = this.engine.stiffness > SAFE_STIFFNESS ? '' : 'none';
     this.stepCountDiv.textContent = `step: ${this.engine.step}`;
 
     const { particleCount, maxParticles, faucets } = this.engine;
@@ -167,6 +171,12 @@ export default class Controls {
     const iterationsInput = this._numberInput('solver iterations', this.engine.solverIterations, 1, 64,
       n => this.engine.setSolverIterations(n));
 
+    const stiffnessInput = this._numberInput('stiffness %', this.engine.stiffness, 1, 100,
+      n => this.engine.setStiffness(n));
+    this.stiffnessWarning = this._statDiv();
+    this.stiffnessWarning.textContent = `above ${SAFE_STIFFNESS}%: deep piles can explode`;
+    this.stiffnessWarning.style.backgroundColor = "#f88";
+
     this.faucetPlacer = new FaucetPlacer(this.engine, this.canvas);
     this.addFaucetButton = document.createElement('button');
     this.addFaucetButton.addEventListener("click", () => this.faucetPlacer.toggle());
@@ -245,6 +255,8 @@ export default class Controls {
     container.appendChild(slider);
     container.appendChild(stepsPerSecondInput);
     container.appendChild(iterationsInput);
+    container.appendChild(stiffnessInput);
+    container.appendChild(this.stiffnessWarning);
     container.appendChild(this.addFaucetButton);
     container.appendChild(faucetRateInput);
     container.appendChild(this.removeFaucetsButton);

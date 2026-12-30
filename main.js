@@ -25,6 +25,8 @@ async function main() {
   const device = await setupDevice(context, presentationFormat);
   
   const engine = new Engine(device, presentationFormat, SIZE);
+  // Override with ?stiffness=60 in the URL (percentage). Also works for scenarios, to compare their stability.
+  if (params.has("stiffness")) engine.setStiffness(Number(params.get("stiffness")));
   if (!scenario) engine.start(); // the box is empty until the first faucet is placed
   const controls = new Controls(engine, fps, context.canvas);
   controls.addControlsToPage();

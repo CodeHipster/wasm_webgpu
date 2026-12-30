@@ -102,14 +102,12 @@ Extra: Take velocity into account when particles collide. So that when we have a
 ### deploy online
 Was deployed before, but has to be done again when we are finished. The page moved from webgpu/physics/ to the root.
 
-### build it completely in floats
+### build it completely in floats - DONE (went for hybrid approach)
 - change buffers to floats, except particle displacement which is used in collision detection.
   - will have to determine how to scale to loose the least precision. 
 - change calculations to floats
 - do collision detection with a grid of 3x3 and do 9 collision passes.
   - investigate potential overhead of having 9 passes compared to 1.
-
-
 
 ### store as ints, compute in floats - DONE
 - positions are fixed-point i32 with a power-of-two scale: shift = 30 - log2(SIZE)
@@ -138,11 +136,9 @@ So it is easy for the control visuals to update when state changes in the engine
 
 ### make engine controllable
 - size
-- stiffness
-  - now hardcoded in collision-pass.js: the second 0.5 in `(1 - distance) / distance * 0.5 * 0.5` (the first 0.5 is each particle's half of the overlap)
-  - move it to a stiffness f32 in GlobalVars (shader-structs.js + globals-buffer.js, mind the 16-byte alignment), so it can change while running
-  - add an input to debug-controls.js, default 50%. Above ~50% deep piles can explode, so show a warning there
-  - tune it together with the solver iterations, using the stability stats (see "monitor engine stability")
+- stiffness - DONE (stiffness % input, default 50, with a warning above 50%)
+  - ?stiffness=70 in the url, also for scenarios. ./perf-test.sh 70 finds the max number of particles with it
+  - still to do: tune it together with the solver iterations, see "find the optimal solver iterations and steps/s"
 - ips - DONE (steps/s input, plus solver iterations and a reset button)
 - fps
 - pixel faucet on click/touch - DONE ("Add faucet" button, particles/s input, default 5000)
@@ -196,7 +192,23 @@ Find the combination that holds the most particles without explosions, compressi
 - now 200 steps/s with 2 iterations: stable up to 900k particles, while the GPU keeps up until 1.4M (performance.md)
 - so there is GPU time left to spend on more iterations or more steps/s
 - the best combination is where the stability limit and the speed limit meet
-- run the maximum scenario (perf-test.sh) for several combinations. Make them url parameters first
+- run the maximum scenario (perf-test.sh) for several combinations, also with different stiffness (?stiffness= works already).
+  Make steps/s and iterations url parameters first
+
+### explore dynamic stiffness per particle
+Now every particle uses the same stiffness. Too high overshoots, because the pushes of all neighbours are summed, and too low
+compresses the pile. Maybe each particle can get its own stiffness, from values that are already known in collision-pass.js:
+- number of contacts (hits): fewer contacts can take a higher stiffness without overshooting. Known after the loop over the
+  neighbours, so it only scales the summed push
+- total overlap, or how much the pushes cancel each other out: a particle squeezed from all sides versus one pushed to one side
+- speed (position - prev_position): softer for fast particles, to dampen jitter
+- number of particles in the surrounding cells: how crowded it is
+
+Watch out for:
+- two touching particles with a different stiffness don't push each other equally, which can make a pile drift or gain speed
+- it runs in the busiest loop, so compare steps/s before and after
+- compare with the best fixed stiffness (./perf-test.sh 70 was stable up to 1.0M particles in a single run, 50 up to 900k), and also
+  during a heavy pour
 
 ### optimize the number of slots per grid cell - DONE
 From 30 to 8, so that size 2048 fits the default 128 MiB buffer limit. See decision 9 in decisions.md.

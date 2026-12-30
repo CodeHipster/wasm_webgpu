@@ -7,7 +7,7 @@ const REFERENCE_SECONDS = 2;
 export default class GlobalsBuffer{
 
   // gravity is in world units (diameters) per second², min/max are in world units.
-  constructor(device, gravity, size, shift, min, max, stepsPerSecond, particleCount){
+  constructor(device, gravity, size, shift, min, max, stepsPerSecond, particleCount, stiffness){
     this.device = device;
     this.gravity = gravity;
     this.size = size;
@@ -16,6 +16,7 @@ export default class GlobalsBuffer{
     this.min = Math.round(min * this.scale);
     this.max = Math.round(max * this.scale);
     this.particleCount = particleCount;
+    this.stiffness = stiffness;
     this.buffer = this._buffer(device)
     this.setStepsPerSecond(stepsPerSecond);
   }
@@ -47,6 +48,12 @@ export default class GlobalsBuffer{
     this._write();
   }
 
+  // Fraction (0..1) of the overlap that collision resolves per solver iteration.
+  setStiffness(stiffness) {
+    this.stiffness = stiffness;
+    this._write();
+  }
+
   _buffer(device) {
     const globalsBufferSize =
       2 * 4 + // gravity_step: vec2i
@@ -57,7 +64,8 @@ export default class GlobalsBuffer{
       4 +     // inv_scale: f32
       4 +     // inv_ref_speed_sq: f32
       4 +     // particle_count: u32
-      8       // padding to a multiple of 16
+      4 +     // stiffness: f32
+      4       // padding to a multiple of 16
       ;
     return device.createBuffer({
       label: 'globals buffer',
@@ -80,6 +88,7 @@ export default class GlobalsBuffer{
     floats[7] = 1 / this.scale;
     floats[8] = this.invRefSpeedSq;
     uints[9] = this.particleCount;
+    floats[10] = this.stiffness;
 
     // Queued writes are ordered after work already submitted, so a running simulation picks it up next step.
     this.device.queue.writeBuffer(this.buffer, 0, data);
@@ -94,6 +103,7 @@ export default class GlobalsBuffer{
     fraction bits: ${this.shift} (scale ${this.scale})
     stepsPerSecond: ${this.stepsPerSecond}
     particles: ${this.particleCount}
+    stiffness: ${this.stiffness}
     grid-size: ${this.size}`);
   }
 }

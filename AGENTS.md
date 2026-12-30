@@ -28,9 +28,9 @@ Performance and stability both matter more than code abstraction.
 
 ```
 index.html            Entry page (loads main.js as an ES module)
-main.js               Config (SIZE; ?size= URL override), wiring, render loop
+main.js               Config (SIZE; ?size= and ?stiffness= URL overrides), wiring, render loop
 canvas.js / device.js Canvas and GPUDevice setup (device requests the adapter's max buffer limits)
-debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, reset
+debug-controls.js     On-page controls: start/stop, single step, step-to, speed, steps/s, solver iterations, stiffness, reset
 faucet-placer.js      "Add faucet" mode: press, drag to aim, release. Draws the preview and the hint
 fps.js                FPS tracker
 scenarios.js          Repeatable test runs (?scenario=stable or ?scenario=exploding), logs the stability samples
@@ -44,7 +44,7 @@ engine/
   engine.js           Orchestrates the passes; physics loop vs. render loop
   fixed-point.js      Fixed-point format: fraction bits derived from SIZE (power of two)
   shader-structs.js   WGSL GlobalVars + Particle structs and grid lookups, shared by the shaders
-  globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale)
+  globals-buffer.js   Uniform buffer (gravity step, min/max, size, shift, scale, 1/scale, stiffness)
   faucet.js           Half-circle nozzle that emits particles in one direction, per physics step
   particle-buffer.js  Particle storage buffer (starts empty) + append + debug readback
   passes/
@@ -93,7 +93,7 @@ engine/
   requests the adapter's max (4 GiB on Apple silicon), which fits 2048 (tested) and 4096 (untested).
   `Engine._checkGridFits` throws a clear error when the grid doesn't fit.
 - **Collision**: each thread checks every particle in the 9 surrounding cells, adds up its
-  *own* displacement (half the overlap along the unit direction, at 50% for stability;
+  *own* displacement (half the overlap along the unit direction, times `stiffness`, 50% by default;
   higher values can make deep piles explode) and
   writes only its own particle once. Each pair is evaluated twice, once from each side. In
   exchange there are no write races or order bias. Never write to another thread's particle:
@@ -168,7 +168,7 @@ for highlighting WGSL and `/*wgsl*/` literals:
   `async debugLog()`.
 - Watch GPU limits: max storage buffer binding size (128 MiB), max dispatch workgroups
   (65,535 per dimension, at workgroup size 64), and uniform alignment.
-- Measure the max number of particles with `./perf-test.sh`, and log it in `performance.md`. The definitions of
+- Measure the max number of particles with `./perf-test.sh` (`./perf-test.sh 70` for a stiffness of 70%), and log it in `performance.md`. The definitions of
   "unstable" and "too slow" are there too, keep using them so that entries can be compared.
 - Avoid CPU readbacks in the non-debug path.
 - Engine monitoring (stability metrics) may cost at most **0.5%** of physics throughput. Sample twice per

@@ -1,5 +1,6 @@
 #!/bin/bash
 # Finds the max number of particles for performance.md: runs ?scenario=maximum in headless Chrome (macOS).
+# Optional argument: the stiffness in percent, for example ./perf-test.sh 60. Without it, the engine's default.
 # Pauses when the computer is throttled because of heat. Close other programs that use the GPU.
 cd "$(dirname "$0")" || exit 1
 PORT=8099
@@ -17,7 +18,7 @@ miniserve . --index index.html -p $PORT --header "Cache-Control: no-store" >/dev
 SERVER_PID=$!
 sleep 1
 "$CHROME" --headless=new --user-data-dir="$TMP/profile" --no-first-run --window-size=1400,1100 \
-  --enable-logging=stderr "http://localhost:$PORT/?scenario=maximum" > "$TMP/log" 2>&1 &
+  --enable-logging=stderr "http://localhost:$PORT/?scenario=maximum${1:+&stiffness=$1}" > "$TMP/log" 2>&1 &
 CHROME_PID=$!
 
 shown=0

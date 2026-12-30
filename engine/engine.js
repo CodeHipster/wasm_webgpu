@@ -35,6 +35,9 @@ export default class Engine {
     // In a deep pile that isn't enough to hold up the weight above, so particles get crushed together
     // and the overlap turns into velocity (explosions). Several iterations per step keep piles stiff.
     this.solverIterations = 2;
+    // Percentage of the overlap that one solver iteration resolves. Higher holds up piles better, but the pushes
+    // of all neighbours are summed, so too high overshoots and makes deep piles explode. See collision-pass.js.
+    this.stiffness = 50;
 
     // Physics steps submitted to the GPU that haven't finished yet.
     // _tick stops submitting above MAX_QUEUED_STEPS, so this stays small; at the cap the GPU is the bottleneck.
@@ -63,7 +66,7 @@ export default class Engine {
     // At 50 steps/s piles got compressed (over 60% overlap). Faucets also have to stay below the speed limit:
     // otherwise particles are slowed down right after they leave the nozzle, and end up on top of each other.
     this.minStepsPerSecond = Math.max(100, Math.ceil(this.faucetSpeed / MAX_SPEED));
-    this.globalsBuffer = new GlobalsBuffer(device, gravity, size, this.shift, min, max, this.stepsPerSecond, particleCount)
+    this.globalsBuffer = new GlobalsBuffer(device, gravity, size, this.shift, min, max, this.stepsPerSecond, particleCount, this.stiffness / 100)
     const globalsGpuBuffer = this.globalsBuffer.buffer;
 
     this.particleBuffer = new ParticleBuffer(device, this.maxParticles, this.shift, min, max);
@@ -179,6 +182,13 @@ export default class Engine {
   // Grid-sort + collision passes per step. Takes effect on the next step.
   setSolverIterations(iterations) {
     this.solverIterations = iterations;
+  }
+
+  // Percentage, above 0 and up to 100. Takes effect on the next step.
+  setStiffness(percentage) {
+    if (!(percentage > 0 && percentage <= 100)) throw new RangeError(`stiffness must be above 0 and at most 100, got ${percentage}`);
+    this.stiffness = percentage;
+    this.globalsBuffer.setStiffness(percentage / 100);
   }
 
   // Turn the stability measurements on or off.

@@ -99,7 +99,7 @@ async function runMaximum(engine, { rate, batch, settleSteps, observeSteps, solv
     slow ||= speed < stepsPerSecond;
     const lowest = key => Math.min(...samples.map(s => s[key])); // above the limit = unstable
     const row = {
-      particles: engine.particleCount, stepsPerSecond: Math.round(speed), samples: samples.length,
+      particles: engine.particleCount, stiffness: engine.stiffness, stepsPerSecond: Math.round(speed), samples: samples.length,
       overlapP99: lowest('overlapP99'), speedMedian: lowest('speedMedian'), speedLimited: lowest('speedLimited'),
       maxPerCell: lowest('maxPerCell'), overlapMax: lowest('overlapMax'),
       crossed: crossed.join(' '), throttled: hot ?? 'unknown',

@@ -31,11 +31,11 @@ const shader = /*wgsl*/`
     // When this happens particles will be pushed away from eachother in a direction aligning with their current velocity.
     let distance = sqrt(sq_diff);
     // (diff / distance) is the unit direction, (1 - distance) the overlap.
-    // Move half the overlap (the neighbour moves the other half), at 50% for stability.
+    // Move half the overlap (the neighbour moves the other half), scaled by the stiffness.
     // The corrections from all neighbours are summed (Jacobi). In a packed pile every particle has
-    // ~6 contacts, and above ~50% the summed pushes overshoot, so the jitter grows every step
+    // ~6 contacts, and above a stiffness of ~50% the summed pushes overshoot, so the jitter grows every step
     // until the pile explodes. The solver iterations in engine.js make up for the softer push.
-    return diff * ((1 - distance) / distance * 0.5 * 0.5);
+    return diff * ((1 - distance) / distance * 0.5 * globals.stiffness);
   }
 
   @compute @workgroup_size(64)
